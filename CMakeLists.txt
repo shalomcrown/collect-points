@@ -5,7 +5,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
-find_package(Qt6 QUIET COMPONENTS Positioning)
+if(ANDROID)
+    # Without Positioning the GPS code is compiled out and the app silently gets no location.
+    find_package(Qt6 REQUIRED COMPONENTS Positioning)
+else()
+    find_package(Qt6 QUIET COMPONENTS Positioning)
+endif()
 
 find_package(Git QUIET)
 set(POINT_COLLECTOR_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
@@ -27,6 +32,7 @@ set(POINT_COLLECTOR_SOURCES
         src/TileCache.cpp
         src/LocalGpsService.cpp
         src/MapWidget.cpp
+        src/OverlayIcons.cpp
         src/TileSourceDialog.cpp
         src/MainWindow.cpp
 )
@@ -78,6 +84,19 @@ if(ANDROID)
     # NDK r27 aligns to 4 KB unless the link asks for 16 KB pages.
     # https://doc.qt.io/qt-6.11/android.html
     target_link_options(point-collector PRIVATE "-Wl,-z,max-page-size=16384")
+
+    # Qt's TLS plugin dlopens libssl/libcrypto; the Android kit does not bundle them.
+    # Without them every HTTPS tile request fails. Built by scripts/build-android-openssl.sh.
+    if(NOT POINT_COLLECTOR_ANDROID_OPENSSL_DIR OR NOT EXISTS "${POINT_COLLECTOR_ANDROID_OPENSSL_DIR}/libssl_3.so"
+            OR NOT EXISTS "${POINT_COLLECTOR_ANDROID_OPENSSL_DIR}/libcrypto_3.so")
+        message(FATAL_ERROR
+                "Android OpenSSL not found in '${POINT_COLLECTOR_ANDROID_OPENSSL_DIR}'. "
+                "Run ./install-prereqs.sh --mode android")
+    endif()
+    set_target_properties(point-collector PROPERTIES
+            QT_ANDROID_EXTRA_LIBS
+                "${POINT_COLLECTOR_ANDROID_OPENSSL_DIR}/libcrypto_3.so;${POINT_COLLECTOR_ANDROID_OPENSSL_DIR}/libssl_3.so"
+    )
     cmake_language(DEFER CALL add_dependencies point-collector_make_apk android_icons)
     cmake_language(DEFER CALL add_dependencies point-collector_make_aab android_icons)
 endif()
@@ -110,6 +129,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/version_test.cpp
             tests/geo_coord_test.cpp
             tests/tile_source_test.cpp
+            tests/overlay_icons_test.cpp
             ${POINT_COLLECTOR_SOURCES}
     )
     target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")

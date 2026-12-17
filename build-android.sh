@@ -76,6 +76,12 @@ if [ ! -x "$READELF" ]; then
     echo "llvm-readelf not found at $READELF" >&2
     exit 1
 fi
+ANDROID_OPENSSL_DIR="$ANDROID_OPENSSL_PREFIX/arm64-v8a"
+if [ ! -f "$ANDROID_OPENSSL_DIR/libssl_3.so" ] || [ ! -f "$ANDROID_OPENSSL_DIR/libcrypto_3.so" ]; then
+    echo "Android OpenSSL not found at $ANDROID_OPENSSL_DIR" >&2
+    echo "Run ./install-prereqs.sh --mode android" >&2
+    exit 1
+fi
 
 #================================================================================
 stop_gradle_daemon() {
@@ -169,7 +175,8 @@ drop_stale_android_tree
     -DQT_HOST_PATH="$QT_HOST_PATH" \
     -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
     -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
-    -DANDROID_PLATFORM="$ANDROID_NATIVE_PLATFORM"
+    -DANDROID_PLATFORM="$ANDROID_NATIVE_PLATFORM" \
+    -DPOINT_COLLECTOR_ANDROID_OPENSSL_DIR="$ANDROID_OPENSSL_DIR"
 "$CMAKE" --build --preset android-release --target apk
 "$CMAKE" --build --preset android-release --target aab
 

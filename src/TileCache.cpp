@@ -1,6 +1,7 @@
 #include "TileCache.h"
 #include "point_collector_version.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -68,11 +69,13 @@ const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, in
         m_inFlight.remove(key);
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
+            qWarning() << "Tile request failed" << reply->url().toString() << reply->errorString();
             return;
         }
         const QByteArray bytes = reply->readAll();
         auto* pixmap = new QPixmap();
         if (!pixmap->loadFromData(bytes) || pixmap->isNull()) {
+            qWarning() << "Tile decode failed" << reply->url().toString();
             delete pixmap;
             return;
         }

@@ -1,6 +1,7 @@
 #include "LocalGpsService.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
 #include <QPermissions>
 #endif
@@ -19,27 +20,7 @@ LocalGpsService::LocalGpsService(QObject* parent)
 void LocalGpsService::start() {
 #ifdef POINT_COLLECTOR_HAS_POSITIONING
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    QLocationPermission permission;
-    permission.setAccuracy(QLocationPermission::Precise);
-    permission.setAvailability(QLocationPermission::WhenInUse);
-
-    switch (qApp->checkPermission(permission)) {
-        case Qt::PermissionStatus::Undetermined:
-            qApp->requestPermission(permission, this, [this](const QPermission& result) {
-                if (result.status() == Qt::PermissionStatus::Granted) {
-                    startSource();
-                } else {
-                    emit statusChanged(QStringLiteral("Location permission denied"));
-                }
-            });
-            return;
-        case Qt::PermissionStatus::Denied:
-            emit statusChanged(QStringLiteral("Location permission denied"));
-            return;
-        case Qt::PermissionStatus::Granted:
-            startSource();
-            return;
-    }
+    requestPermission(true);
 #else
     startSource();
 #endif
@@ -47,6 +28,42 @@ void LocalGpsService::start() {
     emit statusChanged(QStringLiteral("Local GPS unavailable (Qt6::Positioning not built)"));
 #endif
 }
+
+#ifdef POINT_COLLECTOR_HAS_POSITIONING
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+//================================================================================
+void LocalGpsService::requestPermission(bool precise) {
+    QLocationPermission permission;
+    permission.setAccuracy(precise ? QLocationPermission::Precise : QLocationPermission::Approximate);
+    permission.setAvailability(QLocationPermission::WhenInUse);
+
+    switch (qApp->checkPermission(permission)) {
+        case Qt::PermissionStatus::Undetermined:
+            qApp->requestPermission(permission, this, [this, precise](const QPermission& result) {
+                if (result.status() == Qt::PermissionStatus::Granted) {
+                    startSource();
+                } else if (precise) {
+                    // The user may have chosen "Approximate" in the dialog; accept that instead.
+                    requestPermission(false);
+                } else {
+                    emit statusChanged(QStringLiteral("Location permission denied"));
+                }
+            });
+            return;
+        case Qt::PermissionStatus::Denied:
+            if (precise) {
+                requestPermission(false);
+                return;
+            }
+            emit statusChanged(QStringLiteral("Location permission denied"));
+            return;
+        case Qt::PermissionStatus::Granted:
+            startSource();
+            return;
+    }
+}
+#endif
+#endif
 
 //================================================================================
 void LocalGpsService::startSource() {
@@ -58,10 +75,21 @@ void LocalGpsService::startSource() {
             return;
         }
         connect(m_source, &QGeoPositionInfoSource::positionUpdated, this, &LocalGpsService::handlePositionUpdate);
+        connect(m_source, &QGeoPositionInfoSource::errorOccurred, this,
+                [this](QGeoPositionInfoSource::Error error) {
+                    qWarning() << "Local GPS error" << static_cast<int>(error);
+                    emit statusChanged(QStringLiteral("Local GPS error"));
+                });
         m_source->setUpdateInterval(1000);
     }
     m_source->startUpdates();
     emit statusChanged(QStringLiteral("Waiting for local GPS fix..."));
+
+    // Use the cached fix immediately when the platform has one (e.g. indoors).
+    const QGeoPositionInfo lastKnown = m_source->lastKnownPosition();
+    if (lastKnown.isValid()) {
+        handlePositionUpdate(lastKnown);
+    }
 #endif
 }
 

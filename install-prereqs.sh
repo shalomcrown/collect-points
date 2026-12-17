@@ -45,6 +45,8 @@ ANDROID_PACKAGES=(
     openjdk-21-jdk
     imagemagick
     curl
+    perl
+    make
 )
 
 if [ -t 1 ]; then
@@ -278,6 +280,22 @@ ensure_android_sdk() {
 }
 
 #================================================================================
+ensure_android_openssl() {
+    local abi_dir="$ANDROID_OPENSSL_PREFIX/arm64-v8a"
+    if [ -f "$abi_dir/libssl_3.so" ] && [ -f "$abi_dir/libcrypto_3.so" ]; then
+        ok "Android OpenSSL ${ANDROID_OPENSSL_VERSION}"
+        return 0
+    fi
+    step "Build Android OpenSSL ${ANDROID_OPENSSL_VERSION} (arm64, 16 KB pages)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        info "Would run scripts/build-android-openssl.sh"
+        return 0
+    fi
+    "$ROOT/scripts/build-android-openssl.sh"
+    ok "Android OpenSSL ${ANDROID_OPENSSL_VERSION}"
+}
+
+#================================================================================
 ensure_firebase() {
     if command -v firebase >/dev/null 2>&1; then
         ok "firebase $(firebase --version 2>/dev/null | head -n 1)"
@@ -330,6 +348,7 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "android" ]; then
     export PATH="$JAVA_HOME/bin:$PATH"
     ensure_qt_arch linux desktop "$QT_ANDROID_VERSION" "$QT_ANDROID_HOST_ARCH" "$QT_HOST_DIRNAME" ""
     ensure_qt_arch all_os android "$QT_ANDROID_VERSION" "$QT_ANDROID_ARCH" "$QT_ANDROID_DIRNAME" "qtmultimedia"
+    ensure_qt_module all_os android "$QT_ANDROID_VERSION" "$QT_ANDROID_ARCH" "$QT_ANDROID_DIRNAME" "Positioning" "qtpositioning"
     if [ "$DRY_RUN" -eq 0 ]; then
         android_deploy="$(qt_prefix "$QT_ANDROID_VERSION" "$QT_HOST_DIRNAME")/bin/androiddeployqt"
         if [ ! -x "$android_deploy" ]; then
@@ -340,6 +359,7 @@ if [ "$MODE" = "all" ] || [ "$MODE" = "android" ]; then
     fi
     ensure_android_udev
     ensure_android_sdk
+    ensure_android_openssl
     ensure_firebase
     echo
 fi

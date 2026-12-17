@@ -30,6 +30,7 @@ signals:
 private:
     void startSource();
 #ifdef POINT_COLLECTOR_HAS_POSITIONING
+    void requestPermission(bool precise);
     void handlePositionUpdate(const QGeoPositionInfo& info);
     QGeoPositionInfoSource* m_source = nullptr;
 #endif

@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "GeoCoord.h"
 #include "MapWidget.h"
+#include "OverlayIcons.h"
 #include "TileSourceDialog.h"
 #include "point_collector_version.h"
 
@@ -12,6 +13,17 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QSize>
+#include <QTimer>
+
+namespace {
+
+constexpr int kMenuButtonSize = 44;
+constexpr int kMenuIconSize = 24;
+constexpr int kOverlayButtonSize = 38;
+constexpr int kGpsIconSize = 20;
+
+}  // namespace
 
 //================================================================================
 MainWindow::MainWindow(QWidget* parent)
@@ -46,7 +58,8 @@ MainWindow::MainWindow(QWidget* parent)
                     m_map->setZoom(Geo::kDefaultZoom);
                 }
             });
-    m_gps.start();
+    // Deferred so the event loop is running when the Android permission dialog is answered.
+    QTimer::singleShot(0, this, [this]() { m_gps.start(); });
 }
 
 //================================================================================
@@ -102,8 +115,10 @@ void MainWindow::setupOverlayControls() {
             "}");
 
 #ifdef Q_OS_ANDROID
-    m_androidMenuBtn = new QPushButton(QStringLiteral("\u2630"), m_map);
-    m_androidMenuBtn->setFixedSize(44, 44);
+    m_androidMenuBtn = new QPushButton(m_map);
+    m_androidMenuBtn->setFixedSize(kMenuButtonSize, kMenuButtonSize);
+    m_androidMenuBtn->setIcon(makeMenuIcon(kMenuIconSize));
+    m_androidMenuBtn->setIconSize(QSize(kMenuIconSize, kMenuIconSize));
     m_androidMenuBtn->setStyleSheet(btnStyle);
     m_androidMenuBtn->setToolTip(QStringLiteral("Menu"));
     connect(m_androidMenuBtn, &QPushButton::clicked, this, [this]() {
@@ -123,8 +138,10 @@ void MainWindow::setupOverlayControls() {
     m_zoomOutBtn->setToolTip(QStringLiteral("Zoom Out"));
     connect(m_zoomOutBtn, &QPushButton::clicked, m_map, &MapWidget::zoomOut);
 
-    m_gpsBtn = new QPushButton(QStringLiteral("\u25CE"), m_map);
-    m_gpsBtn->setFixedSize(38, 38);
+    m_gpsBtn = new QPushButton(m_map);
+    m_gpsBtn->setFixedSize(kOverlayButtonSize, kOverlayButtonSize);
+    m_gpsBtn->setIcon(makeGpsIcon(kGpsIconSize));
+    m_gpsBtn->setIconSize(QSize(kGpsIconSize, kGpsIconSize));
     m_gpsBtn->setStyleSheet(btnStyle);
     m_gpsBtn->setToolTip(QStringLiteral("Center on GPS"));
     connect(m_gpsBtn, &QPushButton::clicked, this, &MainWindow::centerOnGps);
