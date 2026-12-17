@@ -1,0 +1,91 @@
+#include "TileCache.h"
+#include "point_collector_version.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QStandardPaths>
+
+//================================================================================
+TileCache::TileCache(QObject* parent)
+    : QObject(parent),
+      m_memoryCache(256),
+      m_cacheRoot(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/tiles")) {}
+
+//================================================================================
+QString TileCache::makeKey(const QString& sourceId, int z, int x, int y) {
+    return QStringLiteral("%1/%2/%3/%4").arg(sourceId).arg(z).arg(x).arg(y);
+}
+
+//================================================================================
+QString TileCache::diskPath(const QString& sourceId, int z, int x, int y) const {
+    return QStringLiteral("%1/%2/%3/%4/%5.tile").arg(m_cacheRoot, sourceId).arg(z).arg(x).arg(y);
+}
+
+//================================================================================
+void TileCache::clearMemoryCache() {
+    m_memoryCache.clear();
+}
+
+//================================================================================
+const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, int y) {
+    const QString key = makeKey(source.id, z, x, y);
+    if (const QPixmap* cached = m_memoryCache.object(key)) {
+        return cached;
+    }
+
+    const QString path = diskPath(source.id, z, x, y);
+    if (QFileInfo::exists(path)) {
+        auto* pixmap = new QPixmap();
+        if (pixmap->load(path) && !pixmap->isNull()) {
+            m_memoryCache.insert(key, pixmap);
+            return m_memoryCache.object(key);
+        }
+        delete pixmap;
+    }
+
+    if (m_inFlight.contains(key)) {
+        return nullptr;
+    }
+
+    const QUrl url = source.tileUrl(z, x, y);
+    if (!url.isValid()) {
+        return nullptr;
+    }
+
+    m_inFlight.insert(key);
+    QNetworkRequest request(url);
+    request.setHeader(
+            QNetworkRequest::UserAgentHeader,
+            QStringLiteral("point-collector/%1").arg(QStringLiteral(POINT_COLLECTOR_VERSION)));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+
+    QNetworkReply* reply = m_network.get(request);
+    const QString sourceId = source.id;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key, path, sourceId, z, x, y]() {
+        m_inFlight.remove(key);
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            return;
+        }
+        const QByteArray bytes = reply->readAll();
+        auto* pixmap = new QPixmap();
+        if (!pixmap->loadFromData(bytes) || pixmap->isNull()) {
+            delete pixmap;
+            return;
+        }
+
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(bytes);
+        }
+
+        m_memoryCache.insert(key, pixmap);
+        emit tileReady(sourceId, z, x, y);
+    });
+
+    return nullptr;
+}

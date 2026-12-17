@@ -1,0 +1,258 @@
+cmake_minimum_required(VERSION 4.4)
+project(point-collector VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 QUIET COMPONENTS Positioning)
+
+find_package(Git QUIET)
+set(POINT_COLLECTOR_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+set(POINT_COLLECTOR_VERSION_HEADER "${POINT_COLLECTOR_GENERATED_DIR}/point_collector_version.h")
+add_custom_target(point_collector_version
+        COMMAND "${CMAKE_COMMAND}"
+                "-DBASE=${PROJECT_VERSION}"
+                "-DSRC=${CMAKE_SOURCE_DIR}"
+                "-DOUT=${POINT_COLLECTOR_VERSION_HEADER}"
+                "-DGIT=${GIT_EXECUTABLE}"
+                -P "${CMAKE_SOURCE_DIR}/scripts/write-version.cmake"
+        BYPRODUCTS "${POINT_COLLECTOR_VERSION_HEADER}"
+        VERBATIM
+)
+
+set(POINT_COLLECTOR_SOURCES
+        src/GeoCoord.cpp
+        src/TileSource.cpp
+        src/TileCache.cpp
+        src/LocalGpsService.cpp
+        src/MapWidget.cpp
+        src/TileSourceDialog.cpp
+        src/MainWindow.cpp
+)
+
+qt_add_executable(point-collector
+        main.cpp
+        ${POINT_COLLECTOR_SOURCES}
+)
+set_target_properties(point-collector PROPERTIES
+        AUTOMOC ON
+        AUTORCC ON
+        AUTOUIC ON
+)
+if(WIN32)
+    set_target_properties(point-collector PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
+target_include_directories(point-collector PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")
+add_dependencies(point-collector point_collector_version)
+if(ANDROID)
+    qt_policy(SET QTP0002 NEW)
+    find_program(POINT_COLLECTOR_IMAGEMAGICK NAMES convert magick REQUIRED)
+    set(POINT_COLLECTOR_ANDROID_PACKAGE_DIR "${CMAKE_BINARY_DIR}/android-package")
+    set(POINT_COLLECTOR_ANDROID_ICON "${POINT_COLLECTOR_ANDROID_PACKAGE_DIR}/res/mipmap-xxxhdpi/ic_launcher.png")
+    add_custom_command(
+            OUTPUT "${POINT_COLLECTOR_ANDROID_ICON}"
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DIM=${POINT_COLLECTOR_IMAGEMAGICK}"
+                    "-DSVG=${CMAKE_SOURCE_DIR}/resources/point-collector.svg"
+                    "-DSRC=${CMAKE_SOURCE_DIR}/android"
+                    "-DOUT=${POINT_COLLECTOR_ANDROID_PACKAGE_DIR}"
+                    -P "${CMAKE_SOURCE_DIR}/scripts/render-android-icons.cmake"
+            DEPENDS
+                    "${CMAKE_SOURCE_DIR}/scripts/render-android-icons.cmake"
+                    "${CMAKE_SOURCE_DIR}/resources/point-collector.svg"
+                    "${CMAKE_SOURCE_DIR}/android/AndroidManifest.xml"
+                    "${CMAKE_SOURCE_DIR}/android/res/drawable/ic_launcher_foreground.xml"
+                    "${CMAKE_SOURCE_DIR}/android/res/mipmap-anydpi-v26/ic_launcher.xml"
+                    "${CMAKE_SOURCE_DIR}/android/res/mipmap-anydpi-v26/ic_launcher_round.xml"
+                    "${CMAKE_SOURCE_DIR}/android/res/values/colors.xml"
+            VERBATIM
+    )
+    add_custom_target(android_icons DEPENDS "${POINT_COLLECTOR_ANDROID_ICON}")
+    set_target_properties(point-collector PROPERTIES
+            QT_ANDROID_PACKAGE_SOURCE_DIR "${POINT_COLLECTOR_ANDROID_PACKAGE_DIR}"
+            QT_ANDROID_PACKAGE_NAME "com.kirayim.pointcollector"
+            QT_ANDROID_TARGET_SDK_VERSION 36
+            QT_ANDROID_MIN_SDK_VERSION 28
+    )
+    # NDK r27 aligns to 4 KB unless the link asks for 16 KB pages.
+    # https://doc.qt.io/qt-6.11/android.html
+    target_link_options(point-collector PRIVATE "-Wl,-z,max-page-size=16384")
+    cmake_language(DEFER CALL add_dependencies point-collector_make_apk android_icons)
+    cmake_language(DEFER CALL add_dependencies point-collector_make_aab android_icons)
+endif()
+target_link_libraries(point-collector PRIVATE
+        Qt::Core
+        Qt::Gui
+        Qt::Widgets
+        Qt::Network
+)
+if(TARGET Qt6::Positioning)
+    target_link_libraries(point-collector PRIVATE Qt6::Positioning)
+    target_compile_definitions(point-collector PRIVATE POINT_COLLECTOR_HAS_POSITIONING=1)
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    include(FetchContent)
+    FetchContent_Declare(
+            googletest
+            URL https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+
+    enable_testing()
+    add_executable(point_collector_tests
+            tests/main.cpp
+            tests/version_test.cpp
+            tests/geo_coord_test.cpp
+            tests/tile_source_test.cpp
+            ${POINT_COLLECTOR_SOURCES}
+    )
+    target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")
+    add_dependencies(point_collector_tests point_collector_version point-collector)
+    set_target_properties(point_collector_tests PROPERTIES AUTOMOC ON AUTORCC ON)
+    target_link_libraries(point_collector_tests PRIVATE
+            GTest::gtest
+            Qt::Core
+            Qt::Gui
+            Qt::Widgets
+            Qt::Network
+    )
+    if(TARGET Qt6::Positioning)
+        target_link_libraries(point_collector_tests PRIVATE Qt6::Positioning)
+        target_compile_definitions(point_collector_tests PRIVATE POINT_COLLECTOR_HAS_POSITIONING=1)
+    endif()
+    include(GoogleTest)
+    gtest_discover_tests(point_collector_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(ANDROID)
+    return()
+endif()
+
+include(GNUInstallDirs)
+
+set(APP_ID "point-collector")
+set(APP_DISPLAY_NAME "Point Collector")
+set(APP_EXE_NAME "point-collector")
+
+install(TARGETS point-collector
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+if(WIN32)
+    if(NOT QT_TARGET_PREFIX AND Qt6_DIR)
+        get_filename_component(_qt6_dir "${Qt6_DIR}" DIRECTORY)
+        get_filename_component(_qt6_dir "${_qt6_dir}" DIRECTORY)
+        get_filename_component(QT_TARGET_PREFIX "${_qt6_dir}" DIRECTORY)
+    endif()
+    if(NOT EXISTS "${QT_TARGET_PREFIX}/bin/Qt6Core.dll")
+        message(FATAL_ERROR
+                "Qt Windows DLLs not found under '${QT_TARGET_PREFIX}'. "
+                "Run ./install-prereqs.sh --mode windows")
+    endif()
+
+    file(GLOB _qt_dlls "${QT_TARGET_PREFIX}/bin/*.dll")
+    install(FILES ${_qt_dlls} DESTINATION ${CMAKE_INSTALL_BINDIR})
+    foreach(_plugin platforms styles imageformats iconengines tls position)
+        if(EXISTS "${QT_TARGET_PREFIX}/plugins/${_plugin}")
+            install(DIRECTORY "${QT_TARGET_PREFIX}/plugins/${_plugin}"
+                    DESTINATION ${CMAKE_INSTALL_BINDIR})
+        endif()
+    endforeach()
+
+    foreach(_dll_name libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll)
+        execute_process(
+                COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=${_dll_name}
+                OUTPUT_VARIABLE _dll_path
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        if(EXISTS "${_dll_path}")
+            install(FILES "${_dll_path}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+        else()
+            message(FATAL_ERROR
+                    "MinGW runtime DLL not found: ${_dll_name}. Install mingw-w64.")
+        endif()
+    endforeach()
+endif()
+
+if(UNIX AND NOT APPLE)
+    configure_file(
+            "${CMAKE_SOURCE_DIR}/resources/point-collector.desktop.in"
+            "${CMAKE_BINARY_DIR}/${APP_ID}.desktop"
+            @ONLY
+    )
+    install(FILES "${CMAKE_BINARY_DIR}/${APP_ID}.desktop"
+            DESTINATION share/applications
+    )
+    install(FILES "${CMAKE_SOURCE_DIR}/resources/point-collector.svg"
+            DESTINATION share/icons/hicolor/scalable/apps
+            RENAME point-collector.svg
+    )
+    file(WRITE "${CMAKE_BINARY_DIR}/postinst"
+"#!/bin/sh
+set -e
+update-desktop-database -q || true
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q /usr/share/icons/hicolor || true
+fi
+exit 0
+")
+    file(WRITE "${CMAKE_BINARY_DIR}/postrm"
+"#!/bin/sh
+set -e
+update-desktop-database -q || true
+exit 0
+")
+    execute_process(COMMAND chmod +755 "${CMAKE_BINARY_DIR}/postinst" "${CMAKE_BINARY_DIR}/postrm")
+endif()
+
+set(CPACK_PACKAGE_NAME "${APP_ID}")
+set(CPACK_PACKAGE_VENDOR "point-collector")
+set(CPACK_PACKAGE_CONTACT "point-collector@localhost")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Point Collector")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "${APP_DISPLAY_NAME}")
+
+if(WIN32)
+    set(CPACK_GENERATOR "NSIS")
+    set(CPACK_MONOLITHIC_INSTALL ON)
+    set(CPACK_NSIS_DISPLAY_NAME "${APP_DISPLAY_NAME}")
+    set(CPACK_NSIS_PACKAGE_NAME "${APP_DISPLAY_NAME}")
+    set(CPACK_NSIS_CONTACT "point-collector@localhost")
+    set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
+    set(CPACK_NSIS_INSTALL_ALL_USERS ON)
+    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+    set(CPACK_NSIS_DEFINES "RequestExecutionLevel admin")
+    set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\${APP_EXE_NAME}.exe")
+    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS
+"DetailPrint 'Stopping running ${APP_DISPLAY_NAME} instances (if any)...'
+nsExec::ExecToLog 'taskkill /F /IM ${APP_EXE_NAME}.exe'
+Sleep 500"
+    )
+    set(CPACK_NSIS_CREATE_ICONS_EXTRA
+"CreateDirectory '\$SMPROGRAMS\\\\${APP_DISPLAY_NAME}'
+CreateShortCut '\$SMPROGRAMS\\\\${APP_DISPLAY_NAME}\\\\${APP_DISPLAY_NAME}.lnk' '\$INSTDIR\\\\bin\\\\${APP_EXE_NAME}.exe'
+CreateShortCut '\$DESKTOP\\\\${APP_DISPLAY_NAME}.lnk' '\$INSTDIR\\\\bin\\\\${APP_EXE_NAME}.exe'"
+    )
+    set(CPACK_NSIS_DELETE_ICONS_EXTRA
+"Delete '\$SMPROGRAMS\\\\${APP_DISPLAY_NAME}\\\\${APP_DISPLAY_NAME}.lnk'
+RMDir '\$SMPROGRAMS\\\\${APP_DISPLAY_NAME}'
+Delete '\$DESKTOP\\\\${APP_DISPLAY_NAME}.lnk'"
+    )
+elseif(UNIX AND NOT APPLE)
+    set(CPACK_GENERATOR "DEB")
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Point Collector Maintainers <point-collector@localhost>")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
+    set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+    set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
+            "${CMAKE_BINARY_DIR}/postinst;${CMAKE_BINARY_DIR}/postrm"
+    )
+endif()
+
+include(CPack)
