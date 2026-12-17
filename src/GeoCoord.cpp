@@ -21,18 +21,18 @@ double wrapLon(double lon) {
 }
 
 //================================================================================
-QPointF latLonToWorldPixel(double lat, double lon, int zoom) {
+QPointF latLonToWorldPixel(double lat, double lon, double zoom) {
     const double clampedLat = clampLat(lat);
     const double rad = clampedLat * std::numbers::pi / 180.0;
-    const double scale = kTileSize * std::ldexp(1.0, zoom);
+    const double scale = kTileSize * std::exp2(zoom);
     const double x = (wrapLon(lon) + 180.0) / 360.0 * scale;
     const double y = (1.0 - std::log(std::tan(rad) + 1.0 / std::cos(rad)) / std::numbers::pi) * 0.5 * scale;
     return QPointF(x, y);
 }
 
 //================================================================================
-GeoCoord worldPixelToLatLon(double px, double py, int zoom) {
-    const double scale = kTileSize * std::ldexp(1.0, zoom);
+GeoCoord worldPixelToLatLon(double px, double py, double zoom) {
+    const double scale = kTileSize * std::exp2(zoom);
     const double lon = wrapLon(px / scale * 360.0 - 180.0);
     const double n = std::numbers::pi - 2.0 * std::numbers::pi * py / scale;
     const double lat = std::atan(std::sinh(n)) * 180.0 / std::numbers::pi;
@@ -54,10 +54,10 @@ GeoBBox tileToWgs84BBox(int z, int x, int y) {
 }
 
 //================================================================================
-double metersPerPixel(double lat, int zoom) {
+double metersPerPixel(double lat, double zoom) {
     constexpr double kEarthCircumferenceMeters = 40075016.68557849;
     const double rad = clampLat(lat) * std::numbers::pi / 180.0;
-    return std::cos(rad) * kEarthCircumferenceMeters / (kTileSize * std::ldexp(1.0, zoom));
+    return std::cos(rad) * kEarthCircumferenceMeters / (kTileSize * std::exp2(zoom));
 }
 
 }  // namespace Geo

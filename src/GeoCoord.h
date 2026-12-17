@@ -25,14 +25,16 @@ constexpr double kMaxMercatorLat = 85.05112877980659;
 constexpr double kTelAvivLat = 32.0853;
 constexpr double kTelAvivLon = 34.7818;
 constexpr int kDefaultZoom = 17;
+constexpr double kMaxZoom = 21.0;
 
 double clampLat(double lat);
 double wrapLon(double lon);
 
-QPointF latLonToWorldPixel(double lat, double lon, int zoom);
-GeoCoord worldPixelToLatLon(double px, double py, int zoom);
+// Zoom is fractional: 2^zoom scales the world, so 17.5 sits halfway between 17 and 18.
+QPointF latLonToWorldPixel(double lat, double lon, double zoom);
+GeoCoord worldPixelToLatLon(double px, double py, double zoom);
 
 GeoBBox tileToWgs84BBox(int z, int x, int y);
-double metersPerPixel(double lat, int zoom);
+double metersPerPixel(double lat, double zoom);
 
 }  // namespace Geo

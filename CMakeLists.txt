@@ -31,6 +31,11 @@ set(POINT_COLLECTOR_SOURCES
         src/TileSource.cpp
         src/TileCache.cpp
         src/LocalGpsService.cpp
+        src/GnssProtocol.cpp
+        src/GpsConfig.cpp
+        src/SerialGpsReader.cpp
+        src/AgpsUploader.cpp
+        src/GpsConfigDialog.cpp
         src/MapWidget.cpp
         src/OverlayIcons.cpp
         src/TileSourceDialog.cpp
@@ -68,6 +73,7 @@ if(ANDROID)
                     "${CMAKE_SOURCE_DIR}/scripts/render-android-icons.cmake"
                     "${CMAKE_SOURCE_DIR}/resources/point-collector.svg"
                     "${CMAKE_SOURCE_DIR}/android/AndroidManifest.xml"
+                    "${CMAKE_SOURCE_DIR}/android/src/com/kirayim/pointcollector/UsbSerialHelper.java"
                     "${CMAKE_SOURCE_DIR}/android/res/drawable/ic_launcher_foreground.xml"
                     "${CMAKE_SOURCE_DIR}/android/res/mipmap-anydpi-v26/ic_launcher.xml"
                     "${CMAKE_SOURCE_DIR}/android/res/mipmap-anydpi-v26/ic_launcher_round.xml"
@@ -130,6 +136,10 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/geo_coord_test.cpp
             tests/tile_source_test.cpp
             tests/overlay_icons_test.cpp
+            tests/map_widget_test.cpp
+            tests/gnss_protocol_test.cpp
+            tests/gps_config_test.cpp
+            tests/serial_gps_test.cpp
             ${POINT_COLLECTOR_SOURCES}
     )
     target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")

@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "GeoCoord.h"
+#include "GpsConfigDialog.h"
 #include "MapWidget.h"
 #include "OverlayIcons.h"
 #include "TileSourceDialog.h"
@@ -7,6 +8,8 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QDebug>
+#include <QSettings>
 #include <QApplication>
 #include <QMenu>
 #include <QMenuBar>
@@ -15,6 +18,10 @@
 #include <QResizeEvent>
 #include <QSize>
 #include <QTimer>
+
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 namespace {
 
@@ -29,7 +36,9 @@ constexpr int kGpsIconSize = 20;
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent),
       m_map(new MapWidget(this)),
-      m_gps(this) {
+      m_gps(this),
+      m_serialGps(this),
+      m_agps(this) {
     setWindowTitle(QStringLiteral("Point Collector"));
     resize(1024, 720);
     setCentralWidget(m_map);
@@ -47,19 +56,30 @@ MainWindow::MainWindow(QWidget* parent)
     setupOverlayControls();
     layoutOverlayControls();
 
-    connect(&m_gps,
-            &LocalGpsService::positionUpdated,
-            this,
-            [this](double lat, double lon, double, double accuracyMeters) {
-                m_map->setGpsPosition(lat, lon, accuracyMeters);
-                if (!m_centeredOnFirstGpsFix) {
-                    m_centeredOnFirstGpsFix = true;
-                    m_map->setCenter(lat, lon);
-                    m_map->setZoom(Geo::kDefaultZoom);
-                }
-            });
+    connect(&m_gps, &LocalGpsService::positionUpdated, this, &MainWindow::onGpsPosition);
+    connect(&m_gps, &LocalGpsService::hudInfoChanged, m_map, &MapWidget::setGpsHudInfo);
+    connect(&m_serialGps, &SerialGpsReader::positionUpdated, this, &MainWindow::onGpsPosition);
+    connect(&m_serialGps, &SerialGpsReader::hudInfoChanged, m_map, &MapWidget::setGpsHudInfo);
+    connect(&m_serialGps, &SerialGpsReader::statusChanged, this, [this](const QString& status) {
+        m_lastGpsStatus = status;
+        qInfo().noquote() << status;
+    });
+    connect(&m_agps, &AgpsUploader::finished, this, [this](bool ok, const QString& message) {
+        if (ok) {
+            QMessageBox::information(this, QStringLiteral("A-GPS"), message);
+        } else {
+            QMessageBox::warning(this, QStringLiteral("A-GPS"), message);
+        }
+    });
+
     // Deferred so the event loop is running when the Android permission dialog is answered.
-    QTimer::singleShot(0, this, [this]() { m_gps.start(); });
+    QTimer::singleShot(0, this, [this]() {
+        QSettings settings;
+        applyGpsConfig(GpsConfig::load(settings));
+#ifdef Q_OS_ANDROID
+        setKeepScreenOn(settings.value(QStringLiteral("ui/keepScreenOn"), false).toBool());
+#endif
+    });
 }
 
 //================================================================================
@@ -76,6 +96,15 @@ void MainWindow::setupMenus() {
     m_androidMenu = new QMenu(this);
     m_tileSourceMenu = m_androidMenu->addMenu(QStringLiteral("Tile Source"));
     m_androidMenu->addAction(QStringLiteral("Configure Tile Sources..."), this, &MainWindow::openTileSourceDialog);
+    m_androidMenu->addAction(QStringLiteral("Configure GPS..."), this, &MainWindow::openGpsConfigDialog);
+    m_androidMenu->addAction(QStringLiteral("Upload A-GPS / Ephemeris"), this, &MainWindow::uploadAgps);
+    QAction* keepScreenAction = m_androidMenu->addAction(QStringLiteral("Keep Screen On"));
+    keepScreenAction->setCheckable(true);
+    {
+        QSettings settings;
+        keepScreenAction->setChecked(settings.value(QStringLiteral("ui/keepScreenOn"), false).toBool());
+    }
+    connect(keepScreenAction, &QAction::toggled, this, &MainWindow::setKeepScreenOn);
     m_androidMenu->addSeparator();
     m_androidMenu->addAction(QStringLiteral("Center on GPS"), this, &MainWindow::centerOnGps);
     m_androidMenu->addAction(QStringLiteral("Center on Tel Aviv"), this, &MainWindow::centerOnTelAviv);
@@ -88,6 +117,8 @@ void MainWindow::setupMenus() {
     QMenu* mapMenu = menuBar()->addMenu(QStringLiteral("&Map"));
     m_tileSourceMenu = mapMenu->addMenu(QStringLiteral("&Tile Source"));
     mapMenu->addAction(QStringLiteral("&Configure Tile Sources..."), this, &MainWindow::openTileSourceDialog);
+    mapMenu->addAction(QStringLiteral("Configure &GPS..."), this, &MainWindow::openGpsConfigDialog);
+    mapMenu->addAction(QStringLiteral("Upload &A-GPS / Ephemeris"), this, &MainWindow::uploadAgps);
     mapMenu->addSeparator();
     mapMenu->addAction(QStringLiteral("Center on &GPS"), this, &MainWindow::centerOnGps);
     mapMenu->addAction(QStringLiteral("Center on &Tel Aviv"), this, &MainWindow::centerOnTelAviv);
@@ -207,16 +238,82 @@ void MainWindow::openTileSourceDialog() {
 }
 
 //================================================================================
+//================================================================================
+void MainWindow::openGpsConfigDialog() {
+    GpsConfigDialog dialog(m_gpsConfig, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const GpsConfig config = dialog.config();
+    QSettings settings;
+    config.save(settings);
+    applyGpsConfig(config);
+}
+
+//================================================================================
+void MainWindow::uploadAgps() {
+    const GeoCoord seedPos = m_lastGpsPosition.valid ? m_lastGpsPosition : m_map->center();
+    m_agps.upload(&m_serialGps, m_gpsConfig.assistNowToken, seedPos.lat, seedPos.lon, seedPos.alt);
+}
+
+//================================================================================
+void MainWindow::setKeepScreenOn(bool enabled) {
+    QSettings settings;
+    settings.setValue(QStringLiteral("ui/keepScreenOn"), enabled);
+    settings.sync();
+#ifdef Q_OS_ANDROID
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    QJniObject::callStaticMethod<void>(
+            "com/kirayim/pointcollector/UsbSerialHelper",
+            "setKeepScreenOn",
+            "(Landroid/app/Activity;Z)V",
+            activity.object<jobject>(),
+            static_cast<jboolean>(enabled));
+#endif
+}
+
+//================================================================================
+void MainWindow::applyGpsConfig(const GpsConfig& config) {
+    m_gpsConfig = config;
+    m_serialGps.stop();
+    m_gps.stop();
+    m_lastGpsStatus.clear();
+
+    if (config.source == GpsConfig::Source::ExternalSerial) {
+        if (!m_serialGps.start(config)) {
+            QMessageBox::warning(this, QStringLiteral("Configure GPS"), m_lastGpsStatus);
+        }
+    } else {
+        GpsHudInfo hud;
+        hud.deviceLabel = QStringLiteral("Internal GPS");
+        m_map->setGpsHudInfo(hud);
+        m_gps.start();
+    }
+}
+
+//================================================================================
+void MainWindow::onGpsPosition(double lat, double lon, double altitudeMsl, double accuracyMeters) {
+    m_lastGpsPosition = GeoCoord{lat, lon, altitudeMsl, true};
+    m_map->setGpsPosition(lat, lon, accuracyMeters);
+    if (!m_centeredOnFirstGpsFix) {
+        m_centeredOnFirstGpsFix = true;
+        m_map->setCenter(lat, lon);
+        m_map->setZoom(Geo::kDefaultZoom);
+    }
+}
+
+//================================================================================
 void MainWindow::centerOnGps() {
-    const GeoCoord pos = m_gps.lastPosition();
+    const GeoCoord pos = m_gpsConfig.source == GpsConfig::Source::ExternalSerial ? m_lastGpsPosition
+                                                                                 : m_gps.lastPosition();
     if (pos.valid) {
         m_map->setCenter(pos.lat, pos.lon);
         m_map->setZoom(Geo::kDefaultZoom);
     } else {
         QMessageBox::information(
                 this,
-                QStringLiteral("Local GPS"),
-                QStringLiteral("No local GPS fix available yet."));
+                QStringLiteral("GPS"),
+                QStringLiteral("No GPS fix available yet."));
     }
 }
 

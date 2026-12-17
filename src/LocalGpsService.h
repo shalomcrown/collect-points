@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GeoCoord.h"
+#include "GpsConfig.h"
 
 #include <QObject>
 #include <QString>
@@ -26,6 +27,7 @@ public:
 signals:
     void positionUpdated(double lat, double lon, double alt, double horizontalAccuracyMeters);
     void statusChanged(const QString& status);
+    void hudInfoChanged(const GpsHudInfo& info);
 
 private:
     void startSource();

@@ -1,0 +1,76 @@
+#pragma once
+
+#include "GnssProtocol.h"
+#include "GpsConfig.h"
+
+#include <QByteArray>
+#include <QObject>
+#include <QStringList>
+
+#ifdef Q_OS_ANDROID
+#include <atomic>
+#include <thread>
+#endif
+
+class QSocketNotifier;
+class QTimer;
+
+//================================================================================
+// Reads an external GNSS receiver from a serial port and emits positions.
+//
+// Linux/desktop uses POSIX termios; Android uses UsbManager via UsbSerialHelper.
+// Windows COM support is not implemented yet.
+class SerialGpsReader : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SerialGpsReader(QObject* parent = nullptr);
+    ~SerialGpsReader() override;
+
+    static bool isSupported();
+    static QStringList availableDevices();
+
+    // With autoBaud, sweeps the standard rates until checksum-valid frames arrive.
+    bool start(const GpsConfig& config);
+    void stop();
+    bool isRunning() const;
+    bool write(const QByteArray& data);
+
+signals:
+    void positionUpdated(double lat, double lon, double altitudeMsl, double accuracyMeters);
+    void baudRateLocked(int baudRate);
+    void statusChanged(const QString& message);
+    void hudInfoChanged(const GpsHudInfo& info);
+
+private:
+    bool tryBaudRate(int baudRate);
+    void lockBaudRate();
+    void emitHudInfo();
+    void feedChunk(const std::uint8_t* data, std::size_t size);
+    void onReadable();
+    void onDwellExpired();
+#ifdef Q_OS_ANDROID
+    void onAndroidPermissionPoll();
+    void startAndroidReaderThread();
+#endif
+
+    int m_fd = -1;
+    QString m_devicePath;
+    QSocketNotifier* m_notifier = nullptr;
+    QTimer* m_dwellTimer = nullptr;
+    GnssStreamParser m_parser;
+
+    bool m_autoBaud = false;
+    bool m_locked = false;
+    int m_baudRate = 0;
+    std::vector<int> m_sweep;
+    std::size_t m_sweepIndex = 0;
+
+#ifdef Q_OS_ANDROID
+    bool m_androidOpen = false;
+    QTimer* m_permissionTimer = nullptr;
+    int m_permissionPollsLeft = 0;
+    std::atomic<bool> m_stopReader{false};
+    std::thread m_readerThread;
+#endif
+};

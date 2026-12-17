@@ -1,0 +1,154 @@
+#include "GpsConfigDialog.h"
+
+#include "SerialGpsReader.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace {
+
+constexpr int kSourceInternal = 0;
+constexpr int kSourceExternal = 1;
+
+}  // namespace
+
+//================================================================================
+GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
+    : QDialog(parent) {
+    setWindowTitle(tr("Configure GPS"));
+
+    m_sourceCombo = new QComboBox(this);
+    m_sourceCombo->addItem(tr("Internal device"), kSourceInternal);
+    m_sourceCombo->addItem(tr("External serial device"), kSourceExternal);
+    m_sourceCombo->setCurrentIndex(current.source == GpsConfig::Source::ExternalSerial ? kSourceExternal
+                                                                                       : kSourceInternal);
+
+    m_deviceCombo = new QComboBox(this);
+    m_deviceCombo->setEditable(true);
+    m_deviceCombo->setInsertPolicy(QComboBox::NoInsert);
+    m_deviceCombo->setMinimumContentsLength(32);
+
+    auto* refreshButton = new QPushButton(tr("Refresh"), this);
+
+    auto* deviceRow = new QHBoxLayout;
+    deviceRow->addWidget(m_deviceCombo, 1);
+    deviceRow->addWidget(refreshButton);
+
+    m_autoBaudCheck = new QCheckBox(tr("Detect baud rate automatically"), this);
+    m_autoBaudCheck->setChecked(current.autoBaud);
+
+    m_baudCombo = new QComboBox(this);
+    for (int baud : GpsConfig::baudSearchSequence()) {
+        if (m_baudCombo->findData(baud) < 0) {
+            m_baudCombo->addItem(QString::number(baud), baud);
+        }
+    }
+    const int baudIndex = m_baudCombo->findData(current.baudRate);
+    if (baudIndex >= 0) m_baudCombo->setCurrentIndex(baudIndex);
+
+    m_tokenEdit = new QLineEdit(current.assistNowToken, this);
+    m_tokenEdit->setPlaceholderText(tr("Optional u-blox AssistNow token"));
+
+    m_noteLabel = new QLabel(this);
+    m_noteLabel->setWordWrap(true);
+
+    auto* form = new QFormLayout;
+    form->addRow(tr("Source:"), m_sourceCombo);
+    form->addRow(tr("Serial device:"), deviceRow);
+    form->addRow(QString(), m_autoBaudCheck);
+    form->addRow(tr("Baud rate:"), m_baudCombo);
+    form->addRow(tr("A-GPS token:"), m_tokenEdit);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->addLayout(form);
+    layout->addWidget(m_noteLabel);
+    layout->addWidget(buttons);
+
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(refreshButton, &QPushButton::clicked, this, &GpsConfigDialog::refreshDevices);
+    connect(m_sourceCombo, &QComboBox::currentIndexChanged, this, &GpsConfigDialog::updateEnabledState);
+    connect(m_autoBaudCheck, &QCheckBox::toggled, this, &GpsConfigDialog::updateEnabledState);
+
+    refreshDevices();
+    if (!current.devicePath.isEmpty()) {
+        const int idx = m_deviceCombo->findText(current.devicePath);
+        if (idx >= 0) {
+            m_deviceCombo->setCurrentIndex(idx);
+        } else {
+            m_deviceCombo->setEditText(current.devicePath);
+        }
+    }
+    updateEnabledState();
+}
+
+//================================================================================
+GpsConfig GpsConfigDialog::config() const {
+    GpsConfig config;
+    config.source = m_sourceCombo->currentData().toInt() == kSourceExternal
+                            ? GpsConfig::Source::ExternalSerial
+                            : GpsConfig::Source::Internal;
+    config.devicePath = m_deviceCombo->currentText().trimmed();
+    config.autoBaud = m_autoBaudCheck->isChecked();
+    config.baudRate = m_baudCombo->currentData().toInt();
+    config.assistNowToken = m_tokenEdit->text().trimmed();
+    return config;
+}
+
+//================================================================================
+void GpsConfigDialog::refreshDevices() {
+    const QString previous = m_deviceCombo->currentText().trimmed();
+    const QStringList devices = SerialGpsReader::availableDevices();
+    m_deviceCombo->clear();
+    m_deviceCombo->addItems(devices);
+
+    if (!previous.isEmpty()) {
+        const int idx = m_deviceCombo->findText(previous);
+        if (idx >= 0) {
+            m_deviceCombo->setCurrentIndex(idx);
+        } else if (!devices.isEmpty()) {
+            m_deviceCombo->setCurrentIndex(0);
+        } else {
+            m_deviceCombo->setEditText(previous);
+        }
+    } else if (!devices.isEmpty()) {
+        m_deviceCombo->setCurrentIndex(0);
+    }
+
+    if (m_sourceCombo->currentData().toInt() == kSourceExternal && SerialGpsReader::isSupported()) {
+        m_noteLabel->setText(devices.isEmpty()
+                ? tr("No serial/USB GPS devices detected. Connect the device and tap Refresh.")
+                : tr("Found %1 device(s).").arg(devices.size()));
+    }
+}
+
+//================================================================================
+void GpsConfigDialog::updateEnabledState() {
+    const bool external = m_sourceCombo->currentData().toInt() == kSourceExternal;
+    const bool supported = SerialGpsReader::isSupported();
+    const bool serialActive = external && supported;
+
+    m_deviceCombo->setEnabled(serialActive);
+    m_autoBaudCheck->setEnabled(serialActive);
+    m_baudCombo->setEnabled(serialActive && !m_autoBaudCheck->isChecked());
+    m_tokenEdit->setEnabled(serialActive);
+
+    if (!supported) {
+        m_noteLabel->setText(tr("External serial GPS is not available on this platform yet. "
+                                "Windows COM port support is not implemented yet."));
+    } else if (m_autoBaudCheck->isChecked() && serialActive) {
+        m_noteLabel->setText(tr("Auto-detect tries 921600 down to 4800 baud, then back up, "
+                                "and locks onto the first rate that gives valid NMEA, UBX, SBF or NovAtel frames."));
+    } else {
+        m_noteLabel->clear();
+    }
+}

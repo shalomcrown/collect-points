@@ -1,11 +1,15 @@
 #pragma once
 
 #include "GeoCoord.h"
+#include "GpsConfig.h"
 #include "TileCache.h"
 #include "TileSource.h"
 
 #include <QPoint>
 #include <QWidget>
+
+class QEvent;
+class QGestureEvent;
 
 //================================================================================
 class MapWidget : public QWidget {
@@ -17,8 +21,8 @@ public:
     void setCenter(double lat, double lon);
     GeoCoord center() const;
 
-    void setZoom(int zoom);
-    int zoom() const;
+    void setZoom(double zoom);
+    double zoom() const;
     void zoomIn();
     void zoomOut();
 
@@ -26,12 +30,14 @@ public:
     const TileSource& tileSource() const;
 
     void setGpsPosition(double lat, double lon, double horizontalAccuracyMeters);
+    void setGpsHudInfo(const GpsHudInfo& info);
 
 signals:
     void centerChanged(double lat, double lon);
-    void zoomChanged(int zoom);
+    void zoomChanged(double zoom);
 
 protected:
+    bool event(QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -40,15 +46,23 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
 
 private:
+    int tileZoom() const;
+    bool gestureEvent(QGestureEvent* event);
+
     TileCache m_tileCache;
     TileSource m_tileSource;
     double m_centerLat = Geo::kTelAvivLat;
     double m_centerLon = Geo::kTelAvivLon;
-    int m_zoom = Geo::kDefaultZoom;
+    double m_zoom = Geo::kDefaultZoom;
 
     GeoCoord m_gpsPosition;
     double m_gpsAccuracyMeters = -1.0;
+    GpsHudInfo m_gpsHud;
 
     bool m_dragging = false;
     QPoint m_lastDragPos;
+
+    // Pinch state: the geo point under the fingers stays under them while zooming.
+    double m_pinchStartZoom = 0.0;
+    GeoCoord m_pinchAnchor;
 };

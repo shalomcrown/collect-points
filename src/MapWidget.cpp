@@ -1,7 +1,11 @@
 #include "MapWidget.h"
 
+#include <QEvent>
+#include <QGesture>
+#include <QGestureEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPinchGesture>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -14,9 +18,10 @@ MapWidget::MapWidget(QWidget* parent)
     setMinimumSize(320, 240);
     setMouseTracking(false);
     setCursor(Qt::OpenHandCursor);
+    grabGesture(Qt::PinchGesture);
 
     connect(&m_tileCache, &TileCache::tileReady, this, [this](const QString& sourceId, int z, int, int) {
-        if (sourceId == m_tileSource.id && z == m_zoom) {
+        if (sourceId == m_tileSource.id && z == tileZoom()) {
             update();
         }
     });
@@ -36,8 +41,8 @@ GeoCoord MapWidget::center() const {
 }
 
 //================================================================================
-void MapWidget::setZoom(int zoom) {
-    const int clamped = std::clamp(zoom, m_tileSource.minZoom, m_tileSource.maxZoom);
+void MapWidget::setZoom(double zoom) {
+    const double clamped = std::clamp(zoom, static_cast<double>(m_tileSource.minZoom), Geo::kMaxZoom);
     if (clamped == m_zoom) {
         return;
     }
@@ -47,24 +52,31 @@ void MapWidget::setZoom(int zoom) {
 }
 
 //================================================================================
-int MapWidget::zoom() const {
+double MapWidget::zoom() const {
     return m_zoom;
 }
 
 //================================================================================
+int MapWidget::tileZoom() const {
+    // Above the source's max zoom, the deepest available tiles are scaled up (overzoom).
+    return std::clamp(static_cast<int>(std::floor(m_zoom)), m_tileSource.minZoom, m_tileSource.maxZoom);
+}
+
+//================================================================================
 void MapWidget::zoomIn() {
-    setZoom(m_zoom + 1);
+    // Button and double-tap steps land on whole zoom levels.
+    setZoom(std::floor(m_zoom) + 1.0);
 }
 
 //================================================================================
 void MapWidget::zoomOut() {
-    setZoom(m_zoom - 1);
+    setZoom(std::ceil(m_zoom) - 1.0);
 }
 
 //================================================================================
 void MapWidget::setTileSource(const TileSource& source) {
     m_tileSource = source;
-    const int clamped = std::clamp(m_zoom, m_tileSource.minZoom, m_tileSource.maxZoom);
+    const double clamped = std::clamp(m_zoom, static_cast<double>(m_tileSource.minZoom), Geo::kMaxZoom);
     if (clamped != m_zoom) {
         m_zoom = clamped;
         emit zoomChanged(m_zoom);
@@ -85,29 +97,51 @@ void MapWidget::setGpsPosition(double lat, double lon, double horizontalAccuracy
 }
 
 //================================================================================
+void MapWidget::setGpsHudInfo(const GpsHudInfo& info) {
+    m_gpsHud = info;
+    update();
+}
+
+//================================================================================
 void MapWidget::paintEvent(QPaintEvent*) {
     QPainter painter(this);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     painter.fillRect(rect(), QColor(232, 232, 232));
 
     const QPointF centerPx = Geo::latLonToWorldPixel(m_centerLat, m_centerLon, m_zoom);
     const double topLeftX = centerPx.x() - width() * 0.5;
     const double topLeftY = centerPx.y() - height() * 0.5;
 
-    const int maxTileIndex = (1 << m_zoom) - 1;
-    const int startTileX = static_cast<int>(std::floor(topLeftX / Geo::kTileSize));
-    const int endTileX = static_cast<int>(std::floor((topLeftX + width()) / Geo::kTileSize));
-    const int startTileY = std::max(0, static_cast<int>(std::floor(topLeftY / Geo::kTileSize)));
-    const int endTileY = std::min(maxTileIndex, static_cast<int>(std::floor((topLeftY + height()) / Geo::kTileSize)));
-    const int tileCount = 1 << m_zoom;
+    // Tiles are fetched at tileZ and scaled by `scale` screen pixels per tile pixel,
+    // so fractional zoom and zoom above the source's max both draw from the nearest level.
+    const int tileZ = tileZoom();
+    const double scale = std::exp2(m_zoom - tileZ);
+    const double tileOriginX = topLeftX / scale;
+    const double tileOriginY = topLeftY / scale;
+
+    const int tileCount = 1 << tileZ;
+    const int maxTileIndex = tileCount - 1;
+    const int startTileX = static_cast<int>(std::floor(tileOriginX / Geo::kTileSize));
+    const int endTileX = static_cast<int>(std::floor((tileOriginX + width() / scale) / Geo::kTileSize));
+    const int startTileY = std::max(0, static_cast<int>(std::floor(tileOriginY / Geo::kTileSize)));
+    const int endTileY = std::min(
+            maxTileIndex, static_cast<int>(std::floor((tileOriginY + height() / scale) / Geo::kTileSize)));
 
     for (int ty = startTileY; ty <= endTileY; ++ty) {
         for (int tx = startTileX; tx <= endTileX; ++tx) {
             const int wrappedX = ((tx % tileCount) + tileCount) % tileCount;
-            const int drawX = static_cast<int>(std::floor(tx * Geo::kTileSize - topLeftX));
-            const int drawY = static_cast<int>(std::floor(ty * Geo::kTileSize - topLeftY));
-            const QRect tileRect(drawX, drawY, static_cast<int>(Geo::kTileSize), static_cast<int>(Geo::kTileSize));
+            // Round edges, not sizes, so neighbouring tiles meet without seams.
+            const double left = (tx * Geo::kTileSize - tileOriginX) * scale;
+            const double top = (ty * Geo::kTileSize - tileOriginY) * scale;
+            const double right = left + Geo::kTileSize * scale;
+            const double bottom = top + Geo::kTileSize * scale;
+            const QRect tileRect(
+                    static_cast<int>(std::lround(left)),
+                    static_cast<int>(std::lround(top)),
+                    static_cast<int>(std::lround(right) - std::lround(left)),
+                    static_cast<int>(std::lround(bottom) - std::lround(top)));
 
-            const QPixmap* pixmap = m_tileCache.requestTile(m_tileSource, m_zoom, wrappedX, ty);
+            const QPixmap* pixmap = m_tileCache.requestTile(m_tileSource, tileZ, wrappedX, ty);
             if (pixmap) {
                 painter.drawPixmap(tileRect, *pixmap);
             } else {
@@ -141,7 +175,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
     const QString coordText = QStringLiteral("%1, %2  |  z%3")
                                       .arg(m_centerLat, 0, 'f', 6)
                                       .arg(m_centerLon, 0, 'f', 6)
-                                      .arg(m_zoom);
+                                      .arg(QString::number(m_zoom, 'g', 4));
     QFont badgeFont = font();
     badgeFont.setPointSize(9);
     painter.setFont(badgeFont);
@@ -159,6 +193,68 @@ void MapWidget::paintEvent(QPaintEvent*) {
         painter.fillRect(attrRect, QColor(255, 255, 255, 190));
         painter.setPen(QColor(40, 40, 40));
         painter.drawText(attrRect, Qt::AlignCenter, attr);
+    }
+
+    auto drawWrappedPill = [&](const QString& text, int maxPillWidth, int y, bool anchorBottom) {
+        if (text.isEmpty() || maxPillWidth < 40) return;
+        constexpr int kPadX = 10;
+        constexpr int kPadY = 4;
+        const int maxTextW = std::max(20, maxPillWidth - 2 * kPadX);
+        const QRect textBounds = fm.boundingRect(
+                QRect(0, 0, maxTextW, 1000), Qt::TextWordWrap | Qt::AlignCenter, text);
+        const int pillW = std::min(maxPillWidth, textBounds.width() + 2 * kPadX);
+        const int pillH = textBounds.height() + 2 * kPadY;
+        const int pillX = (width() - pillW) / 2;
+        const int pillY = anchorBottom ? (y - pillH) : y;
+        const QRect pillRect(pillX, pillY, pillW, pillH);
+
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setBrush(QColor(0, 0, 0, 165));
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(pillRect, 6, 6);
+        painter.setPen(Qt::white);
+        painter.drawText(pillRect.adjusted(kPadX, kPadY, -kPadX, -kPadY),
+                         Qt::TextWordWrap | Qt::AlignCenter, text);
+    };
+
+    // Top HUD pill: device type and baud rate (clear of left menu button & right zoom buttons).
+    if (!m_gpsHud.deviceLabel.isEmpty()) {
+        const QString topText = m_gpsHud.rateLabel.isEmpty()
+                ? m_gpsHud.deviceLabel
+                : QStringLiteral("%1 · %2").arg(m_gpsHud.deviceLabel, m_gpsHud.rateLabel);
+        drawWrappedPill(topText, std::max(120, width() - 128), 12, false);
+    }
+
+    // Bottom HUD pill: H/V accuracy, satellites used/in view, HDOP/PDOP.
+    {
+        QStringList parts;
+        const QString hStr = m_gpsHud.horizontalAccuracyM >= 0.0
+                ? QStringLiteral("%1m").arg(m_gpsHud.horizontalAccuracyM, 0, 'f', 1)
+                : QStringLiteral("—");
+        const QString vStr = m_gpsHud.verticalAccuracyM >= 0.0
+                ? QStringLiteral("%1m").arg(m_gpsHud.verticalAccuracyM, 0, 'f', 1)
+                : QStringLiteral("—");
+        parts << QStringLiteral("H:%1 V:%2").arg(hStr, vStr);
+
+        if (m_gpsHud.satellitesUsed >= 0 || m_gpsHud.satellitesInView >= 0) {
+            const QString used = m_gpsHud.satellitesUsed >= 0
+                    ? QString::number(m_gpsHud.satellitesUsed) : QStringLiteral("—");
+            const QString avail = m_gpsHud.satellitesInView >= 0
+                    ? QString::number(m_gpsHud.satellitesInView) : QStringLiteral("—");
+            parts << QStringLiteral("Sats:%1/%2").arg(used, avail);
+        }
+
+        if (m_gpsHud.hdop >= 0.0 || m_gpsHud.pdop >= 0.0) {
+            const QString hdop = m_gpsHud.hdop >= 0.0
+                    ? QString::number(m_gpsHud.hdop, 'f', 1) : QStringLiteral("—");
+            const QString pdop = m_gpsHud.pdop >= 0.0
+                    ? QString::number(m_gpsHud.pdop, 'f', 1) : QStringLiteral("—");
+            parts << QStringLiteral("HDOP:%1 PDOP:%2").arg(hdop, pdop);
+        }
+
+        const QString bottomText = parts.join(QStringLiteral("  |  "));
+        const int bottomAnchorY = height() - fm.height() - 20;
+        drawWrappedPill(bottomText, std::max(120, width() - 16), bottomAnchorY, true);
     }
 }
 
@@ -215,7 +311,8 @@ void MapWidget::wheelEvent(QWheelEvent* event) {
     if (delta == 0) {
         return;
     }
-    const int nextZoom = std::clamp(m_zoom + (delta > 0 ? 1 : -1), m_tileSource.minZoom, m_tileSource.maxZoom);
+    const double stepped = delta > 0 ? std::floor(m_zoom) + 1.0 : std::ceil(m_zoom) - 1.0;
+    const double nextZoom = std::clamp(stepped, static_cast<double>(m_tileSource.minZoom), Geo::kMaxZoom);
     if (nextZoom == m_zoom) {
         return;
     }
@@ -241,4 +338,55 @@ void MapWidget::wheelEvent(QWheelEvent* event) {
     emit zoomChanged(m_zoom);
     emit centerChanged(m_centerLat, m_centerLon);
     event->accept();
+}
+
+//================================================================================
+bool MapWidget::event(QEvent* event) {
+    if (event->type() == QEvent::Gesture) {
+        return gestureEvent(static_cast<QGestureEvent*>(event));
+    }
+    return QWidget::event(event);
+}
+
+//================================================================================
+bool MapWidget::gestureEvent(QGestureEvent* event) {
+    QGesture* gesture = event->gesture(Qt::PinchGesture);
+    if (!gesture) {
+        return false;
+    }
+    auto* pinch = static_cast<QPinchGesture*>(gesture);
+    if (pinch->totalScaleFactor() <= 0.0) {
+        return false;
+    }
+
+    // Offset of the two-finger midpoint from the viewport centre, in screen pixels.
+    const QPointF fingers = pinch->centerPoint();
+    const QPointF fromCentre(fingers.x() - width() * 0.5, fingers.y() - height() * 0.5);
+
+    if (pinch->state() == Qt::GestureStarted) {
+        m_pinchStartZoom = m_zoom;
+        const QPointF centerPx = Geo::latLonToWorldPixel(m_centerLat, m_centerLon, m_zoom);
+        m_pinchAnchor = Geo::worldPixelToLatLon(centerPx.x() + fromCentre.x(), centerPx.y() + fromCentre.y(), m_zoom);
+    }
+
+    // The geo point captured under the fingers stays under the midpoint, so pinch and pan happen together.
+    const double zoom = std::clamp(
+            m_pinchStartZoom + std::log2(pinch->totalScaleFactor()),
+            static_cast<double>(m_tileSource.minZoom),
+            Geo::kMaxZoom);
+    const QPointF anchorPx = Geo::latLonToWorldPixel(m_pinchAnchor.lat, m_pinchAnchor.lon, zoom);
+    const GeoCoord newCenter = Geo::worldPixelToLatLon(
+            anchorPx.x() - fromCentre.x(),
+            anchorPx.y() - fromCentre.y(),
+            zoom);
+
+    m_zoom = zoom;
+    m_centerLat = newCenter.lat;
+    m_centerLon = newCenter.lon;
+    update();
+    emit zoomChanged(m_zoom);
+    emit centerChanged(m_centerLat, m_centerLon);
+
+    event->accept();
+    return true;
 }

@@ -1,6 +1,10 @@
 #pragma once
 
+#include "AgpsUploader.h"
+#include "GeoCoord.h"
+#include "GpsConfig.h"
 #include "LocalGpsService.h"
+#include "SerialGpsReader.h"
 #include "TileSource.h"
 
 #include <QMainWindow>
@@ -31,12 +35,22 @@ private:
     void rebuildTileSourceMenu();
     void selectTileSource(const QString& id);
     void openTileSourceDialog();
+    void openGpsConfigDialog();
+    void uploadAgps();
+    void setKeepScreenOn(bool enabled);
+    void applyGpsConfig(const GpsConfig& config);
+    void onGpsPosition(double lat, double lon, double altitudeMsl, double accuracyMeters);
     void centerOnGps();
     void centerOnTelAviv();
     void showAboutDialog();
 
     MapWidget* m_map = nullptr;
     LocalGpsService m_gps;
+    SerialGpsReader m_serialGps;
+    AgpsUploader m_agps;
+    GpsConfig m_gpsConfig;
+    GeoCoord m_lastGpsPosition;
+    QString m_lastGpsStatus;
     QVector<TileSource> m_tileSources;
     QString m_activeSourceId;
     bool m_centeredOnFirstGpsFix = false;

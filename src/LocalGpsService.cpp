@@ -139,6 +139,15 @@ void LocalGpsService::handlePositionUpdate(const QGeoPositionInfo& info) {
     m_lastAccuracy = info.hasAttribute(QGeoPositionInfo::HorizontalAccuracy)
                              ? info.attribute(QGeoPositionInfo::HorizontalAccuracy)
                              : -1.0;
+    const double verticalAccuracy = info.hasAttribute(QGeoPositionInfo::VerticalAccuracy)
+            ? info.attribute(QGeoPositionInfo::VerticalAccuracy)
+            : -1.0;
+
+    GpsHudInfo hud;
+    hud.deviceLabel = QStringLiteral("Internal GPS");
+    hud.horizontalAccuracyM = m_lastAccuracy;
+    hud.verticalAccuracyM = verticalAccuracy;
+    emit hudInfoChanged(hud);
 
     emit positionUpdated(m_lastPosition.lat, m_lastPosition.lon, m_lastPosition.alt, m_lastAccuracy);
 }
