@@ -84,6 +84,7 @@ MainWindow::MainWindow(QWidget* parent)
     centralLayout->addWidget(m_collectionBanner);
     centralLayout->addWidget(m_map, 1);
     setCentralWidget(central);
+    m_map->installEventFilter(this);
 
     m_tileSources = TileSourceRegistry::loadAll();
     m_activeSourceId = TileSourceRegistry::loadActiveSourceId();
@@ -278,6 +279,14 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 }
 
 //================================================================================
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_map && event->type() == QEvent::Resize) {
+        layoutOverlayControls();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+//================================================================================
 void MainWindow::rebuildTileSourceMenu() {
     m_tileSourceMenu->clear();
     for (QAction* action : m_tileSourceGroup->actions()) {
@@ -459,14 +468,19 @@ void MainWindow::openMapPointDialog(double lat, double lon) {
 //================================================================================
 void MainWindow::startBackgroundCollection(const CollectionOptions& options) {
     if (m_collectionJob) {
+        m_collectionJob->disconnect(this);
         m_collectionJob->deleteLater();
         m_collectionJob = nullptr;
     }
 
     m_collectionJob = new PointCollectionJob(options, &m_serialGps, currentGpsSnapshot(), this);
     connect(m_collectionJob, &PointCollectionJob::progressChanged, this, &MainWindow::onCollectionProgress);
-    connect(m_collectionJob, &PointCollectionJob::completed, this, &MainWindow::onCollectionCompleted);
-    connect(m_collectionJob, &PointCollectionJob::cancelled, this, &MainWindow::onCollectionCancelled);
+    // QueuedConnection ensures PointCollectionJob::finalizeAndEmit() / cancel() has unwound
+    // off the call stack before onCollectionCompleted() deletes the job and runs dialog.exec().
+    connect(m_collectionJob, &PointCollectionJob::completed,
+            this, &MainWindow::onCollectionCompleted, Qt::QueuedConnection);
+    connect(m_collectionJob, &PointCollectionJob::cancelled,
+            this, &MainWindow::onCollectionCancelled, Qt::QueuedConnection);
 
     QString error;
     if (!m_collectionJob->start(&error)) {
@@ -491,6 +505,7 @@ void MainWindow::onCollectionCompleted(const PointRecord& record, GnssProtocol p
     QTimer::singleShot(0, this, &MainWindow::layoutOverlayControls);
 
     if (m_collectionJob) {
+        m_collectionJob->disconnect(this);
         m_collectionJob->deleteLater();
         m_collectionJob = nullptr;
     }
@@ -512,6 +527,7 @@ void MainWindow::onCollectionCancelled() {
     m_collectionBanner->hide();
     QTimer::singleShot(0, this, &MainWindow::layoutOverlayControls);
     if (m_collectionJob) {
+        m_collectionJob->disconnect(this);
         m_collectionJob->deleteLater();
         m_collectionJob = nullptr;
     }

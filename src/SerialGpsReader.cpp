@@ -257,6 +257,7 @@ bool SerialGpsReader::start(const GpsConfig& config) {
     m_devicePath = config.devicePath;
     m_autoBaud = config.autoBaud;
     m_locked = false;
+    m_nativeFixesRequested = false;
     m_sweep = m_autoBaud ? GpsConfig::baudSearchSequence() : std::vector<int>{config.baudRate};
     m_sweepIndex = 0;
 
@@ -348,6 +349,7 @@ void SerialGpsReader::stop() {
     }
 #endif
     m_locked = false;
+    m_nativeFixesRequested = false;
     m_parser.reset();
 }
 
@@ -394,12 +396,49 @@ bool SerialGpsReader::tryBaudRate(int baudRate) {
 }
 
 //================================================================================
+GnssProtocol SerialGpsReader::primaryProtocol() const {
+    const GnssProtocol detected = m_parser.primaryProtocol();
+    if (detected == GnssProtocol::Ubx || detected == GnssProtocol::Sbf || detected == GnssProtocol::NovatelBinary) {
+        return detected;
+    }
+    const QString hint = deviceHintFromName(m_devicePath);
+    if (hint == QStringLiteral("u-blox")) return GnssProtocol::Ubx;
+    if (hint == QStringLiteral("Septentrio")) return GnssProtocol::Sbf;
+    if (hint == QStringLiteral("NovAtel")) return GnssProtocol::NovatelBinary;
+    return detected;
+}
+
+//================================================================================
 void SerialGpsReader::lockBaudRate() {
     m_locked = true;
     m_dwellTimer->stop();
     emit statusChanged(tr("GPS locked at %1 baud on %2").arg(m_baudRate).arg(m_devicePath));
     emit baudRateLocked(m_baudRate);
+    // If the receiver is only outputting NMEA so far, probe for u-blox / Septentrio / NovAtel.
+    if (m_parser.primaryProtocol() == GnssProtocol::None || m_parser.primaryProtocol() == GnssProtocol::Nmea) {
+        for (const auto& cmd : GnssCmd::probeCommands()) {
+            write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+        }
+    }
+    maybeEnableNativeFixes();
     emitHudInfo();
+}
+
+//================================================================================
+void SerialGpsReader::maybeEnableNativeFixes() {
+    if (!m_locked || m_nativeFixesRequested) return;
+    const GnssProtocol proto = primaryProtocol();
+    if (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary && proto != GnssProtocol::Sbf) {
+        return;
+    }
+    if (proto == GnssProtocol::Sbf && detectedSeptentrioPort().isEmpty()) {
+        // Wait for the Septentrio CLI prompt (USB1> / COM1>) so we target the right port.
+        return;
+    }
+    m_nativeFixesRequested = true;
+    for (const auto& cmd : GnssCmd::enableFixCommands(proto, detectedSeptentrioPort().toStdString())) {
+        write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+    }
 }
 
 //================================================================================
@@ -426,8 +465,13 @@ void SerialGpsReader::feedChunk(const std::uint8_t* data, std::size_t size) {
     const int frames = m_parser.feed(data, size);
     if (m_autoBaud && !m_locked && m_parser.validFrameCount() >= kFramesToLockEarly) {
         lockBaudRate();
-    } else if (frames > 0) {
-        emitHudInfo();
+    } else {
+        if (m_locked && !m_nativeFixesRequested) {
+            maybeEnableNativeFixes();
+        }
+        if (frames > 0) {
+            emitHudInfo();
+        }
     }
 }
 

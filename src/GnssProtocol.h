@@ -95,6 +95,14 @@ private:
 // Command builders for on-board averaging and PPK raw data logging.
 namespace GnssCmd {
 
+// Harmless read-only identification probes sent once after baud lock when only NMEA is seen:
+// UBX-MON-VER poll (u-blox), CRLF prompt trigger (Septentrio), LOG VERSIONA ONCE (NovAtel).
+std::vector<std::vector<std::uint8_t>> probeCommands();
+
+// Enable 1 Hz native binary position/fix output on the current port (UBX-NAV-PVT, BESTPOSB, or SBF PVTGeodetic).
+std::vector<std::vector<std::uint8_t>> enableFixCommands(GnssProtocol protocol,
+                                                         const std::string& septentrioPort = "USB1");
+
 std::vector<std::uint8_t> ubxFrame(std::uint8_t msgClass, std::uint8_t msgId,
                                    const std::vector<std::uint8_t>& payload);
 std::vector<std::uint8_t> ubxCfgMsg(std::uint8_t msgClass, std::uint8_t msgId, std::uint8_t rate);

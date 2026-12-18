@@ -102,7 +102,7 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
         if (record.vAccM) {
             acc += tr("   V: %1 m").arg(*record.vAccM, 0, 'f', 3);
         }
-        form->addRow(tr("Accuracy / SD:"), new QLabel(acc, this));
+        form->addRow(tr("GPS accuracy:"), new QLabel(acc, this));
     }
 
     const QFileInfo rawInfo(record.ppkFile);

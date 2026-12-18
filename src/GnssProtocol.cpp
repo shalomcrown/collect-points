@@ -555,12 +555,13 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
     int found = 0;
     std::size_t pos = 0;
     while (pos < m_buffer.size()) {
-        if (m_onPrompt) {
-            if (const auto prompt = matchSeptentrioPrompt(m_buffer.data() + pos, m_buffer.size() - pos)) {
+        if (const auto prompt = matchSeptentrioPrompt(m_buffer.data() + pos, m_buffer.size() - pos)) {
+            recordProtocol(GnssProtocol::Sbf);
+            if (m_onPrompt) {
                 m_onPrompt(*prompt);
-                pos += 5;
-                continue;
             }
+            pos += 5;
+            continue;
         }
 
         const Parsed parsed = parseFrame(m_buffer.data() + pos, m_buffer.size() - pos, m_telemetry);
@@ -612,6 +613,32 @@ void putU32(std::vector<std::uint8_t>& buf, std::size_t offset, std::uint32_t va
 }
 
 }  // namespace
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> probeCommands() {
+    return {
+        ubxFrame(0x0A, 0x04, {}),               // UBX-MON-VER poll (u-blox)
+        asciiCommand("\r\n\r\n"),               // Septentrio CLI prompt (USB1> / COM1>)
+        asciiCommand("LOG VERSIONA ONCE\r\n"),  // NovAtel #VERSIONA
+    };
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> enableFixCommands(GnssProtocol protocol,
+                                                         const std::string& septentrioPort) {
+    switch (protocol) {
+        case GnssProtocol::Ubx:
+            return {ubxCfgMsg(0x01, 0x07, 1)};  // UBX-NAV-PVT @ 1 Hz on current port
+        case GnssProtocol::NovatelBinary:
+            return {asciiCommand("LOG BESTPOSB ONTIME 1\r\n")};
+        case GnssProtocol::Sbf: {
+            const std::string port = septentrioPort.empty() ? "USB1" : septentrioPort;
+            return {asciiCommand("setSBFOutput,Stream1," + port + ",PVTGeodetic,sec1\r\n")};
+        }
+        default:
+            return {};
+    }
+}
 
 //================================================================================
 std::vector<std::uint8_t> ubxFrame(std::uint8_t msgClass, std::uint8_t msgId,

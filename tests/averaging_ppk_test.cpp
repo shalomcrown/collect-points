@@ -1,11 +1,15 @@
 #include "GeoCoord.h"
 #include "GnssProtocol.h"
 #include "LocalPointAverager.h"
+#include "PointCollectionJob.h"
 #include "PointDatabase.h"
 #include "RinexConverter.h"
 
+#include <QCoreApplication>
+#include <QEventLoop>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <cmath>
 #include <cstdint>
@@ -222,6 +226,14 @@ TEST(GnssCmdTest, BuildsValidUbxAndPpkCommands) {
     EXPECT_EQ(GnssCmd::ppkStartCommands(GnssProtocol::Ubx).size(), 2u);
     EXPECT_EQ(GnssCmd::ppkStartCommands(GnssProtocol::NovatelBinary).size(), 7u);
     EXPECT_EQ(GnssCmd::ppkStartCommands(GnssProtocol::Sbf, "USB1").size(), 4u);
+
+    const auto probes = GnssCmd::probeCommands();
+    ASSERT_EQ(probes.size(), 3u);
+    EXPECT_EQ(parser.feed(probes[0].data(), probes[0].size()), 1);  // valid UBX-MON-VER poll
+
+    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Ubx).size(), 1u);
+    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::NovatelBinary).size(), 1u);
+    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Sbf, "USB1").size(), 1u);
 }
 
 //================================================================================
@@ -237,4 +249,55 @@ TEST(RinexConverterTest, InfersProtocolAndRejectsMissingFile) {
             std::nullopt, dir.path());
     EXPECT_FALSE(res.ok);
     EXPECT_FALSE(res.error.isEmpty());
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, QueuedCompletionWithDeleteLaterAndNestedEventLoopDoesNotCrash) {
+    CollectionOptions opts;
+    opts.pointName = QStringLiteral("PT-AVG");
+    opts.averaging = AveragingMode::Local;
+    opts.durationSeconds = 120;
+    opts.minDeviationMeters = 0.05;
+    opts.stabilityWindowSeconds = 60;
+    opts.mapLat = 32.0853;
+    opts.mapLon = 34.7818;
+
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.lat = 32.0853;
+    gps.lon = 34.7818;
+    gps.altMsl = 25.0;
+    gps.hAccM = 1.2;
+    gps.vAccM = 2.4;
+
+    auto* job = new PointCollectionJob(opts, nullptr, gps);
+    QString error;
+    ASSERT_TRUE(job->start(&error)) << error.toStdString();
+
+    bool completed = false;
+    PointRecord received;
+    QObject::connect(
+            job, &PointCollectionJob::completed, job,
+            [&](const PointRecord& record, GnssProtocol) {
+                received = record;
+                job->deleteLater();
+                // Simulate PpkFinishDialog::exec() running a nested event loop that processes DeferredDelete.
+                QEventLoop nested;
+                QTimer::singleShot(0, &nested, &QEventLoop::quit);
+                nested.exec();
+                completed = true;
+            },
+            Qt::QueuedConnection);
+
+    job->onPositionUpdate(32.0853000, 34.7818000, 25.0, gps);
+    job->onPositionUpdate(32.0853002, 34.7818000, 25.1, gps);
+    job->finishNow();
+
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(completed);
+    EXPECT_EQ(received.method, PointMethod::LocalAveraging);
+    ASSERT_TRUE(received.avgHStdM.has_value());
+    ASSERT_TRUE(received.avgVStdM.has_value());
+    ASSERT_TRUE(received.hAccM.has_value());
+    EXPECT_DOUBLE_EQ(*received.hAccM, 1.2);
 }

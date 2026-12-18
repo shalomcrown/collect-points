@@ -36,8 +36,7 @@ public:
     bool isRunning() const;
     bool write(const QByteArray& data);
 
-    //================================================================================
-    GnssProtocol primaryProtocol() const { return m_parser.primaryProtocol(); }
+    GnssProtocol primaryProtocol() const;
 
     //================================================================================
     QString detectedSeptentrioPort() const { return m_septentrioPort; }
@@ -54,6 +53,7 @@ signals:
 private:
     bool tryBaudRate(int baudRate);
     void lockBaudRate();
+    void maybeEnableNativeFixes();
     void emitHudInfo();
     void feedChunk(const std::uint8_t* data, std::size_t size);
     void onReadable();
@@ -73,6 +73,7 @@ private:
     bool m_autoBaud = false;
     bool m_locked = false;
     int m_baudRate = 0;
+    bool m_nativeFixesRequested = false;
     std::vector<int> m_sweep;
     std::size_t m_sweepIndex = 0;
 
