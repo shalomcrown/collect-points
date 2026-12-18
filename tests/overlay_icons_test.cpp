@@ -40,6 +40,25 @@ TEST(OverlayIconsTest, GpsIconDrawsVisiblePixels) {
 }
 
 //================================================================================
+TEST(OverlayIconsTest, MapPointIconDrawsRedPlus) {
+    const QImage image = makeMapPointIcon(kTestSize).pixmap(kTestSize, kTestSize).toImage();
+    int red = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb px = image.pixel(x, y);
+            if (qAlpha(px) > 200 && qRed(px) > 180 && qGreen(px) < 80 && qBlue(px) < 80) {
+                ++red;
+            }
+        }
+    }
+    EXPECT_GT(red, 0);
+
+    // A plus is thin at the corners: the centre row is filled, the corner pixel is not.
+    EXPECT_GT(qAlpha(image.pixel(kTestSize / 2, kTestSize / 2)), 0);
+    EXPECT_EQ(qAlpha(image.pixel(2, 2)), 0);
+}
+
+//================================================================================
 TEST(OverlayIconsTest, MenuIconHasThreeBarsAcrossCenterColumn) {
     const QImage image = makeMenuIcon(kTestSize).pixmap(kTestSize, kTestSize).toImage();
     const int centerX = kTestSize / 2;

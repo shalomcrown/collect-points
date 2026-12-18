@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+
+#include <limits>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
 #include <QPermissions>
 #endif
@@ -133,7 +135,9 @@ void LocalGpsService::handlePositionUpdate(const QGeoPositionInfo& info) {
     }
     m_lastPosition.lat = coord.latitude();
     m_lastPosition.lon = coord.longitude();
-    m_lastPosition.alt = coord.type() == QGeoCoordinate::Coordinate3D ? coord.altitude() : 0.0;
+    m_lastPosition.alt = coord.type() == QGeoCoordinate::Coordinate3D
+            ? coord.altitude()
+            : std::numeric_limits<double>::quiet_NaN();
     m_lastPosition.valid = true;
 
     m_lastAccuracy = info.hasAttribute(QGeoPositionInfo::HorizontalAccuracy)

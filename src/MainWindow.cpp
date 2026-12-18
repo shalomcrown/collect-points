@@ -1,15 +1,20 @@
 #include "MainWindow.h"
 #include "GeoCoord.h"
 #include "GpsConfigDialog.h"
+#include "MapPointDialog.h"
 #include "MapWidget.h"
+#include "OpenProjectDialog.h"
 #include "OverlayIcons.h"
+#include "SavedPointsDialog.h"
 #include "TileSourceDialog.h"
 #include "point_collector_version.h"
 
 #include <QAction>
 #include <QActionGroup>
+#include <QDateTime>
 #include <QDebug>
 #include <QSettings>
+#include <cmath>
 #include <QApplication>
 #include <QMenu>
 #include <QMenuBar>
@@ -29,6 +34,7 @@ constexpr int kMenuButtonSize = 44;
 constexpr int kMenuIconSize = 24;
 constexpr int kOverlayButtonSize = 38;
 constexpr int kGpsIconSize = 20;
+constexpr int kMapPointIconSize = 22;
 
 }  // namespace
 
@@ -57,9 +63,10 @@ MainWindow::MainWindow(QWidget* parent)
     layoutOverlayControls();
 
     connect(&m_gps, &LocalGpsService::positionUpdated, this, &MainWindow::onGpsPosition);
-    connect(&m_gps, &LocalGpsService::hudInfoChanged, m_map, &MapWidget::setGpsHudInfo);
+    connect(&m_gps, &LocalGpsService::hudInfoChanged, this, &MainWindow::onGpsHudChanged);
     connect(&m_serialGps, &SerialGpsReader::positionUpdated, this, &MainWindow::onGpsPosition);
-    connect(&m_serialGps, &SerialGpsReader::hudInfoChanged, m_map, &MapWidget::setGpsHudInfo);
+    connect(&m_serialGps, &SerialGpsReader::hudInfoChanged, this, &MainWindow::onGpsHudChanged);
+    connect(m_map, &MapWidget::mapPointRequested, this, &MainWindow::openMapPointDialog);
     connect(&m_serialGps, &SerialGpsReader::statusChanged, this, [this](const QString& status) {
         m_lastGpsStatus = status;
         qInfo().noquote() << status;
@@ -74,7 +81,15 @@ MainWindow::MainWindow(QWidget* parent)
 
     // Deferred so the event loop is running when the Android permission dialog is answered.
     QTimer::singleShot(0, this, [this]() {
+        QString dbError;
+        if (!m_points.open(PointDatabase::defaultPath(), &dbError)) {
+            QMessageBox::critical(this, QStringLiteral("Saved Points"),
+                                  QStringLiteral("Could not open the points database:\n%1").arg(dbError));
+        }
+        refreshSavedPointMarkers();
+
         QSettings settings;
+        setActiveProject(settings.value(QStringLiteral("ui/activeProject")).toString());
         applyGpsConfig(GpsConfig::load(settings));
 #ifdef Q_OS_ANDROID
         setKeepScreenOn(settings.value(QStringLiteral("ui/keepScreenOn"), false).toBool());
@@ -109,6 +124,10 @@ void MainWindow::setupMenus() {
     m_androidMenu->addAction(QStringLiteral("Center on GPS"), this, &MainWindow::centerOnGps);
     m_androidMenu->addAction(QStringLiteral("Center on Tel Aviv"), this, &MainWindow::centerOnTelAviv);
     m_androidMenu->addSeparator();
+    m_androidMenu->addAction(QStringLiteral("Add Map Point..."), this, &MainWindow::addMapPointAtCenter);
+    m_androidMenu->addAction(QStringLiteral("Saved Points..."), this, &MainWindow::openSavedPoints);
+    m_androidMenu->addAction(QStringLiteral("Open Project..."), this, &MainWindow::openProjectDialog);
+    m_androidMenu->addSeparator();
     m_androidMenu->addAction(QStringLiteral("About"), this, &MainWindow::showAboutDialog);
 #else
     QMenu* fileMenu = menuBar()->addMenu(QStringLiteral("&File"));
@@ -122,6 +141,10 @@ void MainWindow::setupMenus() {
     mapMenu->addSeparator();
     mapMenu->addAction(QStringLiteral("Center on &GPS"), this, &MainWindow::centerOnGps);
     mapMenu->addAction(QStringLiteral("Center on &Tel Aviv"), this, &MainWindow::centerOnTelAviv);
+    mapMenu->addSeparator();
+    mapMenu->addAction(QStringLiteral("Add &Map Point..."), this, &MainWindow::addMapPointAtCenter);
+    mapMenu->addAction(QStringLiteral("&Saved Points..."), this, &MainWindow::openSavedPoints);
+    mapMenu->addAction(QStringLiteral("Open &Project..."), this, &MainWindow::openProjectDialog);
 
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
     helpMenu->addAction(QStringLiteral("&About"), this, &MainWindow::showAboutDialog);
@@ -176,6 +199,14 @@ void MainWindow::setupOverlayControls() {
     m_gpsBtn->setStyleSheet(btnStyle);
     m_gpsBtn->setToolTip(QStringLiteral("Center on GPS"));
     connect(m_gpsBtn, &QPushButton::clicked, this, &MainWindow::centerOnGps);
+
+    m_mapPointBtn = new QPushButton(m_map);
+    m_mapPointBtn->setFixedSize(kOverlayButtonSize, kOverlayButtonSize);
+    m_mapPointBtn->setIcon(makeMapPointIcon(kMapPointIconSize));
+    m_mapPointBtn->setIconSize(QSize(kMapPointIconSize, kMapPointIconSize));
+    m_mapPointBtn->setStyleSheet(btnStyle);
+    m_mapPointBtn->setToolTip(QStringLiteral("Map Point"));
+    connect(m_mapPointBtn, &QPushButton::clicked, this, &MainWindow::addMapPointAtCenter);
 }
 
 //================================================================================
@@ -190,7 +221,9 @@ void MainWindow::layoutOverlayControls() {
     const int rightX = m_map->width() - m_zoomInBtn->width() - kMargin;
     m_zoomInBtn->move(rightX, kMargin);
     m_zoomOutBtn->move(rightX, kMargin + m_zoomInBtn->height() + kGap);
-    m_gpsBtn->move(rightX, kMargin + (m_zoomInBtn->height() + kGap) * 2 + kGap);
+    const int gpsY = kMargin + (m_zoomInBtn->height() + kGap) * 2 + kGap;
+    m_gpsBtn->move(rightX, gpsY);
+    m_mapPointBtn->move(rightX, gpsY + m_gpsBtn->height() + kGap);
 }
 
 //================================================================================
@@ -238,7 +271,6 @@ void MainWindow::openTileSourceDialog() {
 }
 
 //================================================================================
-//================================================================================
 void MainWindow::openGpsConfigDialog() {
     GpsConfigDialog dialog(m_gpsConfig, this);
     if (dialog.exec() != QDialog::Accepted) {
@@ -253,7 +285,8 @@ void MainWindow::openGpsConfigDialog() {
 //================================================================================
 void MainWindow::uploadAgps() {
     const GeoCoord seedPos = m_lastGpsPosition.valid ? m_lastGpsPosition : m_map->center();
-    m_agps.upload(&m_serialGps, m_gpsConfig.assistNowToken, seedPos.lat, seedPos.lon, seedPos.alt);
+    const double alt = std::isfinite(seedPos.alt) ? seedPos.alt : 0.0;
+    m_agps.upload(&m_serialGps, m_gpsConfig.assistNowToken, seedPos.lat, seedPos.lon, alt);
 }
 
 //================================================================================
@@ -279,6 +312,10 @@ void MainWindow::applyGpsConfig(const GpsConfig& config) {
     m_gps.stop();
     m_lastGpsStatus.clear();
 
+    // A fix or HUD from the previous source must not feed points saved from the new one.
+    m_lastGpsPosition = GeoCoord{};
+    onGpsHudChanged(GpsHudInfo{});
+
     if (config.source == GpsConfig::Source::ExternalSerial) {
         if (!m_serialGps.start(config)) {
             QMessageBox::warning(this, QStringLiteral("Configure GPS"), m_lastGpsStatus);
@@ -286,9 +323,126 @@ void MainWindow::applyGpsConfig(const GpsConfig& config) {
     } else {
         GpsHudInfo hud;
         hud.deviceLabel = QStringLiteral("Internal GPS");
-        m_map->setGpsHudInfo(hud);
+        onGpsHudChanged(hud);
         m_gps.start();
     }
+}
+
+//================================================================================
+void MainWindow::onGpsHudChanged(const GpsHudInfo& info) {
+    m_gpsHud = info;
+    m_map->setGpsHudInfo(info);
+}
+
+//================================================================================
+GpsSnapshot MainWindow::currentGpsSnapshot() const {
+    GpsSnapshot snap;
+    snap.valid = m_lastGpsPosition.valid;
+    if (snap.valid) {
+        snap.lat = m_lastGpsPosition.lat;
+        snap.lon = m_lastGpsPosition.lon;
+        if (std::isfinite(m_lastGpsPosition.alt)) {
+            snap.altMsl = m_lastGpsPosition.alt;
+        }
+    }
+    if (m_gpsHud.horizontalAccuracyM >= 0.0) snap.hAccM = m_gpsHud.horizontalAccuracyM;
+    if (m_gpsHud.verticalAccuracyM >= 0.0) snap.vAccM = m_gpsHud.verticalAccuracyM;
+    snap.gpsType = m_gpsHud.deviceLabel;
+    if (m_gpsHud.satellitesUsed >= 0) snap.satsUsed = m_gpsHud.satellitesUsed;
+    if (m_gpsHud.satellitesInView >= 0) snap.satsInView = m_gpsHud.satellitesInView;
+    if (m_gpsHud.hdop >= 0.0) snap.hdop = m_gpsHud.hdop;
+    if (m_gpsHud.pdop >= 0.0) snap.pdop = m_gpsHud.pdop;
+    return snap;
+}
+
+//================================================================================
+void MainWindow::addMapPointAtCenter() {
+    // The red + sits at the map centre, so the centre is the point being mapped.
+    const GeoCoord center = m_map->center();
+    openMapPointDialog(center.lat, center.lon);
+}
+
+//================================================================================
+void MainWindow::openMapPointDialog(double lat, double lon) {
+    if (!m_points.isOpen()) {
+        QMessageBox::warning(this, QStringLiteral("Map Point"),
+                             QStringLiteral("The points database is not open, so the point cannot be saved."));
+        return;
+    }
+
+    MapPointContext context;
+    context.mapLat = lat;
+    context.mapLon = lon;
+    context.gps = currentGpsSnapshot();
+    context.project = m_activeProject;
+    context.suggestedName = QStringLiteral("PT-%1").arg(m_points.count(m_activeProject) + 1, 3, 10, QLatin1Char('0'));
+
+    MapPointDialog dialog(context, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const PointRecord record = makePointRecord(
+            dialog.pointName(), dialog.method(), lat, lon, context.gps, QDateTime::currentDateTimeUtc(),
+            m_activeProject);
+    QString error;
+    if (!m_points.insert(record, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Map Point"),
+                             QStringLiteral("Could not save the point:\n%1").arg(error));
+        return;
+    }
+    refreshSavedPointMarkers();
+}
+
+//================================================================================
+void MainWindow::openSavedPoints() {
+    if (!m_points.isOpen()) {
+        QMessageBox::warning(this, QStringLiteral("Saved Points"),
+                             QStringLiteral("The points database is not open."));
+        return;
+    }
+    SavedPointsDialog dialog(m_points, m_activeProject, this);
+    dialog.exec();
+    refreshSavedPointMarkers();
+}
+
+//================================================================================
+void MainWindow::openProjectDialog() {
+    if (!m_points.isOpen()) {
+        QMessageBox::warning(this, QStringLiteral("Open Project"),
+                             QStringLiteral("The points database is not open."));
+        return;
+    }
+    OpenProjectDialog dialog(m_points.projects(), m_activeProject, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    setActiveProject(dialog.selectedProject());
+}
+
+//================================================================================
+void MainWindow::setActiveProject(const QString& project) {
+    m_activeProject = project.trimmed();
+    QSettings settings;
+    settings.setValue(QStringLiteral("ui/activeProject"), m_activeProject);
+    setWindowTitle(m_activeProject.isEmpty()
+                           ? QStringLiteral("Point Collector")
+                           : QStringLiteral("Point Collector — %1").arg(m_activeProject));
+    m_map->setProjectName(m_activeProject);
+    refreshSavedPointMarkers();
+}
+
+//================================================================================
+void MainWindow::refreshSavedPointMarkers() {
+    QVector<SavedPointMarker> markers;
+    if (m_points.isOpen()) {
+        const QList<PointRecord> records = m_points.list(m_activeProject);
+        markers.reserve(records.size());
+        for (const PointRecord& record : records) {
+            markers.append(SavedPointMarker{record.lat, record.lon, record.name});
+        }
+    }
+    m_map->setSavedPoints(markers);
 }
 
 //================================================================================

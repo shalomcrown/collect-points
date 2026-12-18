@@ -4,6 +4,8 @@
 #include "GeoCoord.h"
 #include "GpsConfig.h"
 #include "LocalGpsService.h"
+#include "MapPoint.h"
+#include "PointDatabase.h"
 #include "SerialGpsReader.h"
 #include "TileSource.h"
 
@@ -40,9 +42,17 @@ private:
     void setKeepScreenOn(bool enabled);
     void applyGpsConfig(const GpsConfig& config);
     void onGpsPosition(double lat, double lon, double altitudeMsl, double accuracyMeters);
+    void onGpsHudChanged(const GpsHudInfo& info);
     void centerOnGps();
     void centerOnTelAviv();
     void showAboutDialog();
+    void addMapPointAtCenter();
+    void openMapPointDialog(double lat, double lon);
+    void openSavedPoints();
+    void openProjectDialog();
+    void setActiveProject(const QString& project);
+    void refreshSavedPointMarkers();
+    GpsSnapshot currentGpsSnapshot() const;
 
     MapWidget* m_map = nullptr;
     LocalGpsService m_gps;
@@ -50,7 +60,10 @@ private:
     AgpsUploader m_agps;
     GpsConfig m_gpsConfig;
     GeoCoord m_lastGpsPosition;
+    GpsHudInfo m_gpsHud;
     QString m_lastGpsStatus;
+    PointDatabase m_points;
+    QString m_activeProject;
     QVector<TileSource> m_tileSources;
     QString m_activeSourceId;
     bool m_centeredOnFirstGpsFix = false;
@@ -62,4 +75,5 @@ private:
     QPushButton* m_zoomInBtn = nullptr;
     QPushButton* m_zoomOutBtn = nullptr;
     QPushButton* m_gpsBtn = nullptr;
+    QPushButton* m_mapPointBtn = nullptr;
 };

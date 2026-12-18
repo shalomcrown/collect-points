@@ -1,0 +1,295 @@
+#include "PointDatabase.h"
+
+#include <QDir>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QStringList>
+#include <QTemporaryDir>
+#include <QUuid>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+//================================================================================
+PointRecord sampleRecord(const QString& name, const QString& timestampUtc) {
+    PointRecord record;
+    record.name = name;
+    record.timestampUtc = timestampUtc;
+    record.method = PointMethod::MapCoordinates;
+    record.lat = 32.0853;
+    record.lon = 34.7818;
+    return record;
+}
+
+//================================================================================
+QStringList csvLines(const QString& csv) {
+    QStringList lines = csv.split(QStringLiteral("\r\n"));
+    lines.removeAll(QString());
+    return lines;
+}
+
+}  // namespace
+
+//================================================================================
+TEST(PointDatabaseTest, OpenCreatesEmptyDatabase) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    QString error;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db")), &error)) << error.toStdString();
+    EXPECT_TRUE(db.isOpen());
+    EXPECT_EQ(db.count(), 0);
+    EXPECT_TRUE(db.list().isEmpty());
+}
+
+//================================================================================
+TEST(PointDatabaseTest, OpenCreatesMissingDirectories) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("nested/deeper/points.db"))));
+    EXPECT_TRUE(db.isOpen());
+}
+
+//================================================================================
+TEST(PointDatabaseTest, InsertReturnsIdAndCounts) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+
+    QString error;
+    const auto id = db.insert(sampleRecord(QStringLiteral("PT-001"), QStringLiteral("2026-12-18T09:00:00Z")), &error);
+    ASSERT_TRUE(id.has_value()) << error.toStdString();
+    EXPECT_GT(*id, 0);
+    EXPECT_EQ(db.count(), 1);
+}
+
+//================================================================================
+TEST(PointDatabaseTest, ListReturnsNewestFirst) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+
+    db.insert(sampleRecord(QStringLiteral("older"), QStringLiteral("2026-12-18T09:00:00Z")));
+    db.insert(sampleRecord(QStringLiteral("newest"), QStringLiteral("2026-12-18T11:00:00Z")));
+    db.insert(sampleRecord(QStringLiteral("middle"), QStringLiteral("2026-12-18T10:00:00Z")));
+
+    const QList<PointRecord> records = db.list();
+    ASSERT_EQ(records.size(), 3);
+    EXPECT_EQ(records[0].name, QStringLiteral("newest"));
+    EXPECT_EQ(records[1].name, QStringLiteral("middle"));
+    EXPECT_EQ(records[2].name, QStringLiteral("older"));
+}
+
+//================================================================================
+TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+
+    PointRecord written = sampleRecord(QStringLiteral("PT-GPS"), QStringLiteral("2026-12-18T09:00:00Z"));
+    written.method = PointMethod::GpsCoordinates;
+    written.alt = 12.5;
+    written.gpsLat = 32.0853;
+    written.gpsLon = 34.7818;
+    written.gpsAlt = 12.5;
+    written.distanceM = 0.0;
+    written.hAccM = 1.25;
+    written.vAccM = 2.5;
+    written.gpsType = QStringLiteral("NMEA");
+    written.satsUsed = 7;
+    written.satsInView = 12;
+    written.hdop = 1.1;
+    written.pdop = 1.9;
+    ASSERT_TRUE(db.insert(written).has_value());
+
+    PointRecord unknown = sampleRecord(QStringLiteral("PT-NONE"), QStringLiteral("2026-12-18T08:00:00Z"));
+    ASSERT_TRUE(db.insert(unknown).has_value());
+
+    const QList<PointRecord> records = db.list();
+    ASSERT_EQ(records.size(), 2);
+
+    const PointRecord& back = records[0];
+    EXPECT_EQ(back.name, QStringLiteral("PT-GPS"));
+    EXPECT_EQ(back.method, PointMethod::GpsCoordinates);
+    EXPECT_DOUBLE_EQ(back.lat, 32.0853);
+    ASSERT_TRUE(back.alt.has_value());
+    EXPECT_DOUBLE_EQ(*back.alt, 12.5);
+    EXPECT_DOUBLE_EQ(*back.hAccM, 1.25);
+    EXPECT_EQ(back.gpsType, QStringLiteral("NMEA"));
+    EXPECT_EQ(*back.satsUsed, 7);
+    EXPECT_EQ(*back.satsInView, 12);
+    EXPECT_DOUBLE_EQ(*back.hdop, 1.1);
+    EXPECT_DOUBLE_EQ(*back.pdop, 1.9);
+
+    const PointRecord& none = records[1];
+    EXPECT_FALSE(none.alt.has_value());
+    EXPECT_FALSE(none.gpsLat.has_value());
+    EXPECT_FALSE(none.hAccM.has_value());
+    EXPECT_FALSE(none.satsUsed.has_value());
+    EXPECT_FALSE(none.hdop.has_value());
+    EXPECT_EQ(none.method, PointMethod::MapCoordinates);
+}
+
+//================================================================================
+TEST(PointDatabaseTest, RemoveDeletesOnlyTheGivenPoint) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+
+    const auto keep = db.insert(sampleRecord(QStringLiteral("keep"), QStringLiteral("2026-12-18T09:00:00Z")));
+    const auto drop = db.insert(sampleRecord(QStringLiteral("drop"), QStringLiteral("2026-12-18T10:00:00Z")));
+    ASSERT_TRUE(keep.has_value());
+    ASSERT_TRUE(drop.has_value());
+
+    EXPECT_TRUE(db.remove(*drop));
+    EXPECT_EQ(db.count(), 1);
+    ASSERT_EQ(db.list().size(), 1);
+    EXPECT_EQ(db.list().first().name, QStringLiteral("keep"));
+}
+
+//================================================================================
+TEST(PointDatabaseTest, RemoveUnknownIdReturnsFalse) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+    EXPECT_FALSE(db.remove(9999));
+}
+
+//================================================================================
+TEST(PointDatabaseTest, DataPersistsAcrossReopen) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("points.db"));
+    {
+        PointDatabase db;
+        ASSERT_TRUE(db.open(path));
+        ASSERT_TRUE(db.insert(sampleRecord(QStringLiteral("PT-001"), QStringLiteral("2026-12-18T09:00:00Z"))).has_value());
+    }
+    PointDatabase reopened;
+    ASSERT_TRUE(reopened.open(path));
+    ASSERT_EQ(reopened.count(), 1);
+    EXPECT_EQ(reopened.list().first().name, QStringLiteral("PT-001"));
+}
+
+//================================================================================
+TEST(PointDatabaseTest, ProjectsAndFiltering) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+
+    PointRecord p1 = sampleRecord(QStringLiteral("A1"), QStringLiteral("2026-12-18T09:00:00Z"));
+    p1.project = QStringLiteral("Beta");
+    PointRecord p2 = sampleRecord(QStringLiteral("A2"), QStringLiteral("2026-12-18T10:00:00Z"));
+    p2.project = QStringLiteral("Alpha");
+    PointRecord p3 = sampleRecord(QStringLiteral("A3"), QStringLiteral("2026-12-18T11:00:00Z"));
+    p3.project = QStringLiteral("Alpha");
+    PointRecord p4 = sampleRecord(QStringLiteral("A4"), QStringLiteral("2026-12-18T12:00:00Z"));
+
+    ASSERT_TRUE(db.insert(p1).has_value());
+    ASSERT_TRUE(db.insert(p2).has_value());
+    ASSERT_TRUE(db.insert(p3).has_value());
+    ASSERT_TRUE(db.insert(p4).has_value());
+
+    EXPECT_EQ(db.projects(), (QStringList{QStringLiteral("Alpha"), QStringLiteral("Beta")}));
+    EXPECT_EQ(db.count(), 4);
+    EXPECT_EQ(db.count(QStringLiteral("Alpha")), 2);
+    EXPECT_EQ(db.count(QStringLiteral("Beta")), 1);
+    EXPECT_EQ(db.list(QStringLiteral("Alpha")).size(), 2);
+    EXPECT_EQ(db.list().size(), 4);
+}
+
+//================================================================================
+TEST(PointDatabaseTest, MigratesV1DatabaseToAddProjectColumn) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("legacy.db"));
+    const QString conn = QUuid::createUuid().toString();
+    {
+        QSqlDatabase raw = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+        raw.setDatabaseName(path);
+        ASSERT_TRUE(raw.open());
+        QSqlQuery q(raw);
+        ASSERT_TRUE(q.exec(QStringLiteral(
+                "CREATE TABLE points ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " name TEXT NOT NULL,"
+                " timestamp_utc TEXT NOT NULL,"
+                " method TEXT NOT NULL,"
+                " lat REAL NOT NULL,"
+                " lon REAL NOT NULL,"
+                " alt REAL, gps_lat REAL, gps_lon REAL, gps_alt REAL, distance_m REAL,"
+                " h_acc_m REAL, v_acc_m REAL, gps_type TEXT, sats_used INTEGER, sats_in_view INTEGER,"
+                " hdop REAL, pdop REAL)")));
+        ASSERT_TRUE(q.exec(QStringLiteral(
+                "INSERT INTO points (name, timestamp_utc, method, lat, lon, alt) "
+                "VALUES ('OLD-1', '2026-12-18T08:00:00Z', 'gps', 32.0, 34.0, 42.5)")));
+        ASSERT_TRUE(q.exec(QStringLiteral("PRAGMA user_version = 1")));
+        raw.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+
+    PointDatabase db;
+    QString error;
+    ASSERT_TRUE(db.open(path, &error)) << error.toStdString();
+    const QList<PointRecord> rows = db.list();
+    ASSERT_EQ(rows.size(), 1);
+    EXPECT_EQ(rows[0].name, QStringLiteral("OLD-1"));
+    EXPECT_TRUE(rows[0].project.isEmpty());
+    ASSERT_TRUE(rows[0].alt.has_value());
+    EXPECT_DOUBLE_EQ(*rows[0].alt, 42.5);
+}
+
+//================================================================================
+TEST(PointDatabaseCsvTest, EmptyExportHasOnlyHeaderWithCrlf) {
+    const QString csv = PointDatabase::toCsv({});
+    EXPECT_TRUE(csv.startsWith(QStringLiteral("id,project,name,timestamp_utc,method,lat,lon,alt,")));
+    EXPECT_TRUE(csv.endsWith(QStringLiteral("\r\n")));
+    EXPECT_EQ(csvLines(csv).size(), 1);
+}
+
+//================================================================================
+TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
+    PointRecord record = sampleRecord(QStringLiteral("PT-001"), QStringLiteral("2026-12-18T09:00:00Z"));
+    record.id = 7;
+    record.project = QStringLiteral("Site A");
+    record.alt = 45.25;
+    record.hAccM = 1.5;
+
+    const QStringList lines = csvLines(PointDatabase::toCsv({record}));
+    ASSERT_EQ(lines.size(), 2);
+    const QStringList cells = lines[1].split(QLatin1Char(','));
+    ASSERT_EQ(cells.size(), 19);
+    EXPECT_EQ(cells[0], QStringLiteral("7"));
+    EXPECT_EQ(cells[1], QStringLiteral("Site A"));
+    EXPECT_EQ(cells[2], QStringLiteral("PT-001"));
+    EXPECT_EQ(cells[4], QStringLiteral("map"));
+    EXPECT_EQ(cells[5], QStringLiteral("32.0853000"));
+    EXPECT_EQ(cells[6], QStringLiteral("34.7818000"));
+    EXPECT_EQ(cells[7], QStringLiteral("45.25"));   // alt
+    EXPECT_EQ(cells[12], QStringLiteral("1.50"));   // h acc
+    EXPECT_EQ(cells[15], QStringLiteral(""));       // sats used unknown
+}
+
+//================================================================================
+TEST(PointDatabaseCsvTest, QuotesNamesWithCommasQuotesAndNewlines) {
+    PointRecord record = sampleRecord(QStringLiteral("Pt, \"A\"\nB"), QStringLiteral("2026-12-18T09:00:00Z"));
+    const QString csv = PointDatabase::toCsv({record});
+
+    EXPECT_TRUE(csv.contains(QStringLiteral("\"Pt, \"\"A\"\"\nB\"")));
+    EXPECT_TRUE(csv.endsWith(QStringLiteral("\r\n")));
+}
+
+//================================================================================
+TEST(PointDatabaseCsvTest, PlainNamesAreNotQuoted) {
+    const QString csv = PointDatabase::toCsv({sampleRecord(QStringLiteral("PT-009"), QStringLiteral("2026-12-18T09:00:00Z"))});
+    EXPECT_TRUE(csv.contains(QStringLiteral(",PT-009,")));
+    EXPECT_FALSE(csv.contains(QStringLiteral("\"PT-009\"")));
+}

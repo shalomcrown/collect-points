@@ -21,6 +21,7 @@ struct ParseResult {
     std::vector<GnssFix> fixes;
 };
 
+//================================================================================
 ParseResult parseAll(const Bytes& data) {
     ParseResult result;
     GnssStreamParser parser([&result](const GnssFix& fix) { result.fixes.push_back(fix); });
@@ -28,23 +29,28 @@ ParseResult parseAll(const Bytes& data) {
     return result;
 }
 
+//================================================================================
 Bytes bytesOf(const std::string& text) {
     return Bytes(text.begin(), text.end());
 }
 
+//================================================================================
 void append(Bytes& target, const Bytes& extra) {
     target.insert(target.end(), extra.begin(), extra.end());
 }
 
+//================================================================================
 void putU16(Bytes& b, std::size_t off, std::uint16_t v) {
     b[off] = static_cast<std::uint8_t>(v & 0xFF);
     b[off + 1] = static_cast<std::uint8_t>(v >> 8);
 }
 
+//================================================================================
 void putU32(Bytes& b, std::size_t off, std::uint32_t v) {
     for (int i = 0; i < 4; ++i) b[off + i] = static_cast<std::uint8_t>(v >> (8 * i));
 }
 
+//================================================================================
 void putF64(Bytes& b, std::size_t off, double v) {
     std::uint64_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));
@@ -52,12 +58,14 @@ void putF64(Bytes& b, std::size_t off, double v) {
     putU32(b, off + 4, static_cast<std::uint32_t>(bits >> 32));
 }
 
+//================================================================================
 void putF32(Bytes& b, std::size_t off, float v) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));
     putU32(b, off, bits);
 }
 
+//================================================================================
 void putI32(Bytes& b, std::size_t off, std::int32_t v) {
     putU32(b, off, static_cast<std::uint32_t>(v));
 }
@@ -65,6 +73,7 @@ void putI32(Bytes& b, std::size_t off, std::int32_t v) {
 //--------------------------------------------------------------------------------
 // Frame builders. The checksums here mirror the reference Java parsers.
 
+//================================================================================
 std::string nmea(const std::string& body) {
     unsigned char checksum = 0;
     for (char c : body) checksum ^= static_cast<unsigned char>(c);
@@ -73,6 +82,7 @@ std::string nmea(const std::string& body) {
     return "$" + body + suffix;
 }
 
+//================================================================================
 Bytes ubx(std::uint8_t messageClass, std::uint8_t messageId, const Bytes& payload) {
     Bytes frame = {0xB5, 0x62, messageClass, messageId, 0, 0};
     putU16(frame, 4, static_cast<std::uint16_t>(payload.size()));
@@ -88,6 +98,7 @@ Bytes ubx(std::uint8_t messageClass, std::uint8_t messageId, const Bytes& payloa
     return frame;
 }
 
+//================================================================================
 std::uint16_t sbfCrc16(const std::uint8_t* p, std::size_t n) {
     std::uint16_t crc = 0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -100,6 +111,7 @@ std::uint16_t sbfCrc16(const std::uint8_t* p, std::size_t n) {
     return crc;
 }
 
+//================================================================================
 // SBF block with header filled in; the caller writes the body at absolute offsets.
 Bytes sbfBlock(std::uint16_t blockId, std::size_t total) {
     Bytes block(total, 0);
@@ -111,6 +123,7 @@ Bytes sbfBlock(std::uint16_t blockId, std::size_t total) {
     return block;
 }
 
+//================================================================================
 Bytes novatel(std::uint16_t messageId, const Bytes& payload) {
     constexpr std::size_t kHeaderLength = 28;
     Bytes frame(kHeaderLength, 0);
@@ -142,6 +155,7 @@ constexpr double kRadPerDeg = 3.14159265358979323846 / 180.0;
 //================================================================================
 // NMEA
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaGgaWithFixReportsPositionAndAccuracy) {
     const std::string sentence = nmea("GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,");
     EXPECT_EQ(sentence.substr(sentence.size() - 5), "*47\r\n");
@@ -157,6 +171,7 @@ TEST(GnssProtocolTest, NmeaGgaWithFixReportsPositionAndAccuracy) {
     EXPECT_NEAR(fix.horizontalAccuracyMeters, 4.5, 1e-6);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaGgaFromAttachedDeviceIsValidButHasNoFix) {
     // Captured from the attached USB-serial receiver at 4800 baud, before it had a fix.
     const ParseResult result = parseAll(bytesOf("$GPGGA,,,,,,0,00,,,M,0.0,M,,0000*48\r\n"));
@@ -164,6 +179,7 @@ TEST(GnssProtocolTest, NmeaGgaFromAttachedDeviceIsValidButHasNoFix) {
     EXPECT_TRUE(result.fixes.empty());
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaBadChecksumIsRejected) {
     const ParseResult result =
             parseAll(bytesOf("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*48\r\n"));
@@ -171,6 +187,7 @@ TEST(GnssProtocolTest, NmeaBadChecksumIsRejected) {
     EXPECT_TRUE(result.fixes.empty());
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaRmcActiveStatusReportsFix) {
     const ParseResult result = parseAll(
             bytesOf(nmea("GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W")));
@@ -180,6 +197,7 @@ TEST(GnssProtocolTest, NmeaRmcActiveStatusReportsFix) {
     EXPECT_NEAR(result.fixes.front().lon, kLonDeg, 1e-6);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaRmcVoidStatusIsNotAFix) {
     // Same shape as the attached device's output before it has a fix.
     const ParseResult result = parseAll(bytesOf(nmea("GPRMC,,V,,,,,,,,,,N")));
@@ -187,6 +205,7 @@ TEST(GnssProtocolTest, NmeaRmcVoidStatusIsNotAFix) {
     EXPECT_TRUE(result.fixes.empty());
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaSouthAndWestHemispheresAreNegative) {
     const ParseResult result = parseAll(bytesOf(nmea("GPGLL,4807.038,S,01131.000,W,123519,A")));
     ASSERT_EQ(result.fixes.size(), 1u);
@@ -197,6 +216,7 @@ TEST(GnssProtocolTest, NmeaSouthAndWestHemispheresAreNegative) {
 //================================================================================
 // u-blox UBX
 
+//================================================================================
 TEST(GnssProtocolTest, UbxNavPvtWithFixReportsPosition) {
     Bytes payload(92, 0);
     payload[20] = 3;     // fixType: 3D
@@ -217,6 +237,7 @@ TEST(GnssProtocolTest, UbxNavPvtWithFixReportsPosition) {
     EXPECT_NEAR(fix.horizontalAccuracyMeters, 3.2, 1e-6);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, UbxNavPvtWithoutGnssFixOkIsIgnored) {
     Bytes payload(92, 0);
     payload[20] = 3;
@@ -229,6 +250,7 @@ TEST(GnssProtocolTest, UbxNavPvtWithoutGnssFixOkIsIgnored) {
     EXPECT_TRUE(result.fixes.empty());
 }
 
+//================================================================================
 TEST(GnssProtocolTest, UbxNavPosllhReportsPosition) {
     Bytes payload(28, 0);
     putU32(payload, 0, 1000);     // iTOW
@@ -243,6 +265,7 @@ TEST(GnssProtocolTest, UbxNavPosllhReportsPosition) {
     EXPECT_NEAR(result.fixes.front().horizontalAccuracyMeters, 2.5, 1e-6);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, UbxBadChecksumIsRejected) {
     Bytes frame = ubx(0x01, 0x02, Bytes(28, 0));
     frame.back() ^= 0xFF;
@@ -252,6 +275,7 @@ TEST(GnssProtocolTest, UbxBadChecksumIsRejected) {
 //================================================================================
 // Septentrio SBF
 
+//================================================================================
 TEST(GnssProtocolTest, SbfPvtGeodeticWithFixReportsPosition) {
     Bytes block = sbfBlock(4007, 100);
     block[14] = 1;  // mode: stand-alone PVT
@@ -275,6 +299,7 @@ TEST(GnssProtocolTest, SbfPvtGeodeticWithFixReportsPosition) {
     EXPECT_NEAR(fix.horizontalAccuracyMeters, 2.5, 1e-6);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, SbfPvtWithErrorFlagIsIgnored) {
     Bytes block = sbfBlock(4007, 100);
     block[14] = 1;
@@ -286,6 +311,7 @@ TEST(GnssProtocolTest, SbfPvtWithErrorFlagIsIgnored) {
     EXPECT_TRUE(result.fixes.empty());
 }
 
+//================================================================================
 TEST(GnssProtocolTest, SbfBadCrcIsRejected) {
     Bytes block = sbfBlock(4007, 100);
     block[14] = 1;
@@ -297,6 +323,7 @@ TEST(GnssProtocolTest, SbfBadCrcIsRejected) {
 //================================================================================
 // NovAtel binary
 
+//================================================================================
 TEST(GnssProtocolTest, NovatelBestPosWithSolutionReportsPosition) {
     Bytes payload(88, 0);
     putU32(payload, 0, 0);    // solution status: computed
@@ -318,6 +345,7 @@ TEST(GnssProtocolTest, NovatelBestPosWithSolutionReportsPosition) {
     EXPECT_NEAR(fix.horizontalAccuracyMeters, 2.0, 1e-4);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NovatelBestPosWithNoPositionTypeIsIgnored) {
     Bytes payload(88, 0);
     putU32(payload, 4, 0);  // position type: none
@@ -329,6 +357,7 @@ TEST(GnssProtocolTest, NovatelBestPosWithNoPositionTypeIsIgnored) {
     EXPECT_TRUE(result.fixes.empty());
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NovatelBadCrcIsRejected) {
     Bytes frame = novatel(42, Bytes(88, 0));
     frame[40] ^= 0x10;
@@ -338,6 +367,7 @@ TEST(GnssProtocolTest, NovatelBadCrcIsRejected) {
 //================================================================================
 // Mixed streams and recovery
 
+//================================================================================
 TEST(GnssProtocolTest, MixedStreamOfAllFourProtocolsParsesWhenFedByteByByte) {
     Bytes payloadUbx(92, 0);
     payloadUbx[20] = 3;
@@ -375,6 +405,7 @@ TEST(GnssProtocolTest, MixedStreamOfAllFourProtocolsParsesWhenFedByteByByte) {
     EXPECT_EQ(collecting.validFrameCount(), 4);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, PartialSentenceWaitsForRestOfLine) {
     const std::string sentence = nmea("GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,");
     const std::size_t half = sentence.size() / 2;
@@ -389,6 +420,7 @@ TEST(GnssProtocolTest, PartialSentenceWaitsForRestOfLine) {
     EXPECT_EQ(fixes.size(), 1u);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, GarbageBetweenFramesIsSkipped) {
     Bytes stream = {'j', 'u', 'n', 'k', 0x01, 0xFF, 0x00, 0x13};
     append(stream, bytesOf(nmea("GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W")));
@@ -398,6 +430,7 @@ TEST(GnssProtocolTest, GarbageBetweenFramesIsSkipped) {
     EXPECT_EQ(parseAll(stream).frames, 2);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, CorruptFrameDoesNotStopNextFrame) {
     Bytes stream = bytesOf("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*00\r\n");
     append(stream, ubx(0x01, 0x02, Bytes(28, 0)));
@@ -408,6 +441,7 @@ TEST(GnssProtocolTest, CorruptFrameDoesNotStopNextFrame) {
     EXPECT_EQ(result.fixes.front().protocol, GnssProtocol::Ubx);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, ResetClearsValidFrameCount) {
     GnssStreamParser parser;
     const Bytes data = bytesOf(nmea("GPGGA,,,,,,0,00,,,M,0.0,M,,"));
@@ -418,6 +452,7 @@ TEST(GnssProtocolTest, ResetClearsValidFrameCount) {
     EXPECT_EQ(parser.primaryProtocol(), GnssProtocol::None);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, NmeaAuxSentencesPopulateSatsDopAndAccuracy) {
     GnssStreamParser parser;
     const std::string stream =
@@ -438,6 +473,7 @@ TEST(GnssProtocolTest, NmeaAuxSentencesPopulateSatsDopAndAccuracy) {
     EXPECT_NEAR(t.verticalAccuracyMeters, 1.5, 1e-6);
 }
 
+//================================================================================
 TEST(GnssProtocolTest, BinaryProtocolTakesPrecedenceOverNmea) {
     GnssStreamParser parser;
     const Bytes nmeaBytes = bytesOf(nmea("GPGGA,,,,,,0,00,,,M,0.0,M,,"));

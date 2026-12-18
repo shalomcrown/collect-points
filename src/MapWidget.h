@@ -8,8 +8,18 @@
 #include <QPoint>
 #include <QWidget>
 
+#include <QVector>
+
 class QEvent;
 class QGestureEvent;
+
+//================================================================================
+// A previously saved point drawn on the map.
+struct SavedPointMarker {
+    double lat = 0.0;
+    double lon = 0.0;
+    QString name;
+};
 
 //================================================================================
 class MapWidget : public QWidget {
@@ -31,10 +41,13 @@ public:
 
     void setGpsPosition(double lat, double lon, double horizontalAccuracyMeters);
     void setGpsHudInfo(const GpsHudInfo& info);
+    void setSavedPoints(const QVector<SavedPointMarker>& points);
+    void setProjectName(const QString& project);
 
 signals:
     void centerChanged(double lat, double lon);
     void zoomChanged(double zoom);
+    void mapPointRequested(double lat, double lon);
 
 protected:
     bool event(QEvent* event) override;
@@ -48,6 +61,7 @@ protected:
 private:
     int tileZoom() const;
     bool gestureEvent(QGestureEvent* event);
+    GeoCoord screenToLatLon(QPointF pos) const;
 
     TileCache m_tileCache;
     TileSource m_tileSource;
@@ -58,6 +72,8 @@ private:
     GeoCoord m_gpsPosition;
     double m_gpsAccuracyMeters = -1.0;
     GpsHudInfo m_gpsHud;
+    QVector<SavedPointMarker> m_savedPoints;
+    QString m_projectName;
 
     bool m_dragging = false;
     QPoint m_lastDragPos;

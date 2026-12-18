@@ -37,4 +37,7 @@ GeoCoord worldPixelToLatLon(double px, double py, double zoom);
 GeoBBox tileToWgs84BBox(int z, int x, int y);
 double metersPerPixel(double lat, double zoom);
 
+// Great-circle distance on a spherical Earth (Haversine).
+double distanceMeters(double lat1, double lon1, double lat2, double lon2);
+
 }  // namespace Geo

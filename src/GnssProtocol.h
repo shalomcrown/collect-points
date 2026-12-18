@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <vector>
 
 enum class GnssProtocol { None, Nmea, Ubx, Sbf, NovatelBinary };
@@ -12,7 +13,7 @@ struct GnssFix {
     GnssProtocol protocol = GnssProtocol::None;
     double lat = 0.0;
     double lon = 0.0;
-    double altitudeMsl = 0.0;
+    double altitudeMsl = std::numeric_limits<double>::quiet_NaN();
     double horizontalAccuracyMeters = -1.0;
     double verticalAccuracyMeters = -1.0;
     int satellitesUsed = -1;
@@ -34,12 +35,15 @@ public:
     int feed(const std::uint8_t* data, std::size_t size);
 
     void reset();
+    //================================================================================
     int validFrameCount() const { return m_validFrames; }
 
     // Prefers any binary protocol seen on the stream over NMEA (receivers often emit both).
+    //================================================================================
     GnssProtocol primaryProtocol() const { return m_primaryProtocol; }
 
     // Latest merged quality/satellite fields (updated even before a position fix is available).
+    //================================================================================
     const GnssFix& latestTelemetry() const { return m_telemetry; }
 
 private:

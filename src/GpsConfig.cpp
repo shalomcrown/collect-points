@@ -28,6 +28,7 @@ GpsConfig GpsConfig::load(const QSettings& settings) {
     return config;
 }
 
+//================================================================================
 void GpsConfig::save(QSettings& settings) const {
     settings.setValue(kSourceKey, source == Source::ExternalSerial ? "external" : "internal");
     settings.setValue(kDevicePathKey, devicePath);
@@ -37,6 +38,7 @@ void GpsConfig::save(QSettings& settings) const {
     settings.sync();
 }
 
+//================================================================================
 std::vector<int> GpsConfig::baudSearchSequence() {
     // Down pass ends at the lowest rate, so the up pass starts one step above it.
     std::vector<int> sequence(kStandardBaudRates.rbegin(), kStandardBaudRates.rend());
@@ -44,6 +46,7 @@ std::vector<int> GpsConfig::baudSearchSequence() {
     return sequence;
 }
 
+//================================================================================
 bool operator==(const GpsConfig& a, const GpsConfig& b) {
     return a.source == b.source && a.devicePath == b.devicePath && a.autoBaud == b.autoBaud &&
            a.baudRate == b.baudRate && a.assistNowToken == b.assistNowToken;

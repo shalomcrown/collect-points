@@ -60,4 +60,17 @@ double metersPerPixel(double lat, double zoom) {
     return std::cos(rad) * kEarthCircumferenceMeters / (kTileSize * std::exp2(zoom));
 }
 
+//================================================================================
+double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+    constexpr double kEarthRadiusMeters = 6371008.8;
+    const double phi1 = clampLat(lat1) * std::numbers::pi / 180.0;
+    const double phi2 = clampLat(lat2) * std::numbers::pi / 180.0;
+    const double dPhi = phi2 - phi1;
+    const double dLambda = (lon2 - lon1) * std::numbers::pi / 180.0;
+
+    const double a = std::sin(dPhi / 2.0) * std::sin(dPhi / 2.0) +
+                     std::cos(phi1) * std::cos(phi2) * std::sin(dLambda / 2.0) * std::sin(dLambda / 2.0);
+    return 2.0 * kEarthRadiusMeters * std::atan2(std::sqrt(a), std::sqrt(1.0 - a));
+}
+
 }  // namespace Geo

@@ -10,21 +10,25 @@
 
 namespace {
 
+//================================================================================
 void putU16(QByteArray& buf, int off, std::uint16_t v) {
     buf[off] = static_cast<char>(v & 0xFF);
     buf[off + 1] = static_cast<char>((v >> 8) & 0xFF);
 }
 
+//================================================================================
 void putU32(QByteArray& buf, int off, std::uint32_t v) {
     for (int i = 0; i < 4; ++i) {
         buf[off + i] = static_cast<char>((v >> (8 * i)) & 0xFF);
     }
 }
 
+//================================================================================
 void putI32(QByteArray& buf, int off, std::int32_t v) {
     putU32(buf, off, static_cast<std::uint32_t>(v));
 }
 
+//================================================================================
 QByteArray buildUbxFrame(std::uint8_t msgClass, std::uint8_t msgId, const QByteArray& payload) {
     QByteArray frame;
     frame.reserve(payload.size() + 8);

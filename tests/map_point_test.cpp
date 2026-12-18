@@ -1,0 +1,146 @@
+#include "GeoCoord.h"
+#include "MapPoint.h"
+
+#include <QDate>
+#include <QTime>
+#include <QTimeZone>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+//================================================================================
+GpsSnapshot validGps(double lat, double lon) {
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.lat = lat;
+    gps.lon = lon;
+    gps.altMsl = 12.5;
+    gps.hAccM = 1.2;
+    gps.vAccM = 2.4;
+    gps.gpsType = QStringLiteral("u-blox (UBX)");
+    gps.satsUsed = 9;
+    gps.satsInView = 14;
+    gps.hdop = 0.9;
+    gps.pdop = 1.6;
+    return gps;
+}
+
+}  // namespace
+
+//================================================================================
+TEST(GeoDistanceTest, ZeroForSamePoint) {
+    EXPECT_NEAR(Geo::distanceMeters(32.0853, 34.7818, 32.0853, 34.7818), 0.0, 1e-9);
+}
+
+//================================================================================
+TEST(GeoDistanceTest, OneThousandthOfLatitudeIsAboutOneHundredElevenMeters) {
+    // 0.001 degrees of latitude on R = 6371008.8 m is about 111.195 m.
+    EXPECT_NEAR(Geo::distanceMeters(32.0, 34.0, 32.001, 34.0), 111.195, 0.01);
+}
+
+//================================================================================
+TEST(GeoDistanceTest, IsSymmetric) {
+    const double ab = Geo::distanceMeters(32.08, 34.78, 32.09, 34.80);
+    const double ba = Geo::distanceMeters(32.09, 34.80, 32.08, 34.78);
+    EXPECT_NEAR(ab, ba, 1e-9);
+    EXPECT_GT(ab, 0.0);
+}
+
+//================================================================================
+TEST(ProximityLimitTest, UnknownAccuracyUsesHundredMeters) {
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(std::nullopt), 100.0);
+}
+
+//================================================================================
+TEST(ProximityLimitTest, NonPositiveAccuracyUsesHundredMeters) {
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(0.0), 100.0);
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(-1.0), 100.0);
+}
+
+//================================================================================
+TEST(ProximityLimitTest, SmallAccuracyFloorsAtFiveMeters) {
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(1.0), 5.0);
+}
+
+//================================================================================
+TEST(ProximityLimitTest, TwiceAccuracyWhenBetweenFloorAndCap) {
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(10.0), 20.0);
+}
+
+//================================================================================
+TEST(ProximityLimitTest, CapsAtHundredMeters) {
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(80.0), 100.0);
+    EXPECT_DOUBLE_EQ(proximityLimitMeters(500.0), 100.0);
+}
+
+//================================================================================
+TEST(MakePointRecordTest, MapMethodKeepsMapCoordinatesAndGpsFields) {
+    const QDateTime now(QDate(2026, 12, 18), QTime(9, 30, 15), Qt::UTC);
+    const PointRecord record = makePointRecord(
+            QStringLiteral("  PT-001  "), PointMethod::MapCoordinates, 32.0853, 34.7818,
+            validGps(32.0854, 34.7818), now);
+
+    EXPECT_EQ(record.name, QStringLiteral("PT-001"));
+    EXPECT_EQ(record.method, PointMethod::MapCoordinates);
+    EXPECT_DOUBLE_EQ(record.lat, 32.0853);
+    EXPECT_DOUBLE_EQ(record.lon, 34.7818);
+    EXPECT_FALSE(record.alt.has_value());
+    ASSERT_TRUE(record.gpsLat.has_value());
+    EXPECT_DOUBLE_EQ(*record.gpsLat, 32.0854);
+    EXPECT_NEAR(*record.distanceM, 11.1, 0.1);
+    EXPECT_DOUBLE_EQ(*record.hAccM, 1.2);
+    EXPECT_EQ(record.gpsType, QStringLiteral("u-blox (UBX)"));
+    EXPECT_EQ(*record.satsUsed, 9);
+    EXPECT_EQ(*record.satsInView, 14);
+}
+
+//================================================================================
+TEST(MakePointRecordTest, GpsMethodUsesGpsCoordinatesAndAltitude) {
+    const QDateTime now(QDate(2026, 12, 18), QTime(9, 30, 15), Qt::UTC);
+    const PointRecord record = makePointRecord(
+            QStringLiteral("PT-002"), PointMethod::GpsCoordinates, 32.0853, 34.7818,
+            validGps(32.0850, 34.7810), now);
+
+    EXPECT_EQ(record.method, PointMethod::GpsCoordinates);
+    EXPECT_DOUBLE_EQ(record.lat, 32.0850);
+    EXPECT_DOUBLE_EQ(record.lon, 34.7810);
+    ASSERT_TRUE(record.alt.has_value());
+    EXPECT_DOUBLE_EQ(*record.alt, 12.5);
+}
+
+//================================================================================
+TEST(MakePointRecordTest, GpsMethodWithoutFixFallsBackToMapCoordinates) {
+    const QDateTime now(QDate(2026, 12, 18), QTime(9, 30, 15), Qt::UTC);
+    const PointRecord record = makePointRecord(
+            QStringLiteral("PT-003"), PointMethod::GpsCoordinates, 32.0853, 34.7818, GpsSnapshot{}, now);
+
+    EXPECT_DOUBLE_EQ(record.lat, 32.0853);
+    EXPECT_DOUBLE_EQ(record.lon, 34.7818);
+    EXPECT_FALSE(record.gpsLat.has_value());
+    EXPECT_FALSE(record.distanceM.has_value());
+}
+
+//================================================================================
+TEST(MakePointRecordTest, TimestampIsIsoUtcEvenWhenGivenLocalTime) {
+    const QDateTime local(QDate(2026, 12, 18), QTime(12, 0, 0), QTimeZone(3 * 3600));  // UTC+3
+    const PointRecord record = makePointRecord(
+            QStringLiteral("PT-004"), PointMethod::MapCoordinates, 32.0, 34.0, GpsSnapshot{}, local);
+
+    EXPECT_EQ(record.timestampUtc, QStringLiteral("2026-12-18T09:00:00Z"));
+}
+
+//================================================================================
+TEST(MakePointRecordTest, StoresTrimmedProjectName) {
+    const QDateTime now(QDate(2026, 12, 18), QTime(9, 30, 15), Qt::UTC);
+    const PointRecord record = makePointRecord(
+            QStringLiteral("PT-005"), PointMethod::MapCoordinates, 32.0, 34.0, GpsSnapshot{}, now,
+            QStringLiteral("  Site Alpha  "));
+    EXPECT_EQ(record.project, QStringLiteral("Site Alpha"));
+}
+
+//================================================================================
+TEST(PointMethodTest, ConvertsToStableStorageStrings) {
+    EXPECT_EQ(pointMethodToString(PointMethod::MapCoordinates), QStringLiteral("map"));
+    EXPECT_EQ(pointMethodToString(PointMethod::GpsCoordinates), QStringLiteral("gps"));
+}

@@ -28,6 +28,7 @@ constexpr int kDwellMs = 1200;
 constexpr int kFramesToLockEarly = 2;
 
 #ifdef POINT_COLLECTOR_SERIAL_POSIX
+//================================================================================
 speed_t speedForBaud(int baud) {
     switch (baud) {
         case 4800: return B4800;
@@ -43,6 +44,7 @@ speed_t speedForBaud(int baud) {
     }
 }
 
+//================================================================================
 bool configurePort(int fd, int baud) {
     const speed_t speed = speedForBaud(baud);
     if (speed == B0) return false;
@@ -70,11 +72,13 @@ constexpr int kAndroidStatusPermissionPending = 1;
 constexpr int kPermissionPollMs = 500;
 constexpr int kMaxPermissionPolls = 60;  // 30 seconds
 
+//================================================================================
 QString androidLastError() {
     return QJniObject::callStaticObjectMethod<jstring>(kUsbHelperClass, "getLastError").toString();
 }
 #endif
 
+//================================================================================
 QString deviceHintFromName(const QString& path) {
     const QString lower = path.toLower();
     if (lower.contains(QStringLiteral("u-blox")) || lower.contains(QStringLiteral("ublox"))) {
@@ -91,6 +95,7 @@ QString deviceHintFromName(const QString& path) {
     return QString();
 }
 
+//================================================================================
 QString protocolDisplayName(GnssProtocol protocol, const QString& devicePath) {
     switch (protocol) {
         case GnssProtocol::Ubx: return QStringLiteral("u-blox (UBX)");
@@ -128,10 +133,12 @@ SerialGpsReader::SerialGpsReader(QObject* parent)
 #endif
 }
 
+//================================================================================
 SerialGpsReader::~SerialGpsReader() {
     stop();
 }
 
+//================================================================================
 bool SerialGpsReader::isSupported() {
 #if defined(POINT_COLLECTOR_SERIAL_POSIX) || defined(Q_OS_ANDROID)
     return true;
@@ -140,6 +147,7 @@ bool SerialGpsReader::isSupported() {
 #endif
 }
 
+//================================================================================
 QStringList SerialGpsReader::availableDevices() {
     QStringList devices;
 #ifdef POINT_COLLECTOR_SERIAL_POSIX
@@ -174,6 +182,7 @@ QStringList SerialGpsReader::availableDevices() {
     return devices;
 }
 
+//================================================================================
 bool SerialGpsReader::isRunning() const {
 #ifdef Q_OS_ANDROID
     return m_androidOpen || (m_permissionTimer && m_permissionTimer->isActive());
@@ -182,6 +191,7 @@ bool SerialGpsReader::isRunning() const {
 #endif
 }
 
+//================================================================================
 bool SerialGpsReader::write(const QByteArray& data) {
     if (data.isEmpty()) return true;
 #ifdef POINT_COLLECTOR_SERIAL_POSIX
@@ -217,6 +227,7 @@ bool SerialGpsReader::write(const QByteArray& data) {
 #endif
 }
 
+//================================================================================
 bool SerialGpsReader::start(const GpsConfig& config) {
     stop();
 
@@ -298,6 +309,7 @@ bool SerialGpsReader::start(const GpsConfig& config) {
 #endif
 }
 
+//================================================================================
 void SerialGpsReader::stop() {
     m_dwellTimer->stop();
     if (m_notifier) {
@@ -326,6 +338,7 @@ void SerialGpsReader::stop() {
     m_parser.reset();
 }
 
+//================================================================================
 bool SerialGpsReader::tryBaudRate(int baudRate) {
 #ifdef POINT_COLLECTOR_SERIAL_POSIX
     m_baudRate = baudRate;
@@ -367,6 +380,7 @@ bool SerialGpsReader::tryBaudRate(int baudRate) {
 #endif
 }
 
+//================================================================================
 void SerialGpsReader::lockBaudRate() {
     m_locked = true;
     m_dwellTimer->stop();
@@ -375,6 +389,7 @@ void SerialGpsReader::lockBaudRate() {
     emitHudInfo();
 }
 
+//================================================================================
 void SerialGpsReader::emitHudInfo() {
     const GnssFix& t = m_parser.latestTelemetry();
     GpsHudInfo info;
@@ -393,6 +408,7 @@ void SerialGpsReader::emitHudInfo() {
     emit hudInfoChanged(info);
 }
 
+//================================================================================
 void SerialGpsReader::feedChunk(const std::uint8_t* data, std::size_t size) {
     const int frames = m_parser.feed(data, size);
     if (m_autoBaud && !m_locked && m_parser.validFrameCount() >= kFramesToLockEarly) {
@@ -402,6 +418,7 @@ void SerialGpsReader::feedChunk(const std::uint8_t* data, std::size_t size) {
     }
 }
 
+//================================================================================
 void SerialGpsReader::onReadable() {
 #ifdef POINT_COLLECTOR_SERIAL_POSIX
     std::uint8_t chunk[4096];
@@ -422,6 +439,7 @@ void SerialGpsReader::onReadable() {
 #endif
 }
 
+//================================================================================
 void SerialGpsReader::onDwellExpired() {
     if (m_parser.validFrameCount() >= 1) {
         lockBaudRate();
@@ -442,6 +460,7 @@ void SerialGpsReader::onDwellExpired() {
 }
 
 #ifdef Q_OS_ANDROID
+//================================================================================
 void SerialGpsReader::onAndroidPermissionPoll() {
     const QJniObject context = QNativeInterface::QAndroidApplication::context();
     const QJniObject jDevice = QJniObject::fromString(m_devicePath);
@@ -473,6 +492,7 @@ void SerialGpsReader::onAndroidPermissionPoll() {
     }
 }
 
+//================================================================================
 void SerialGpsReader::startAndroidReaderThread() {
     m_stopReader.store(false);
     m_readerThread = std::thread([this]() {

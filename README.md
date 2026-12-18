@@ -22,6 +22,20 @@ Built with Qt 6 and C++20.
 - **Zoom**: mouse wheel, two-finger pinch, double-click or double-tap, or the `+` and `−` buttons.
 - **Center on GPS**: the crosshair button (top right, under the zoom buttons), or the Map menu on desktop / the menu on Android.
 - **Center on Tel Aviv**: Map menu.
+- **Map Point**: a red `+` marks the map centre. Pan the map so it sits on the spot you want, then press the **Map Point** button (under the GPS button) or choose **Add Map Point…** from the menu. On desktop you can also right-click the spot on the map.
+
+### Map points
+
+The Map Point dialog asks for a name (default `PT-NNN`) and shows the map coordinate, your current GPS coordinate, and the distance between them. The map point must be near the GPS fix: within 100 m, or twice the horizontal accuracy when that is smaller (minimum 5 m). If there is no GPS fix yet, the distance is not checked.
+
+Choose how to save the point:
+
+- **Use map coordinates**: saves the `+` position.
+- **Use current coordinates**: saves the GPS position.
+
+Each point stores the GPS details that were available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP.
+
+Points are kept in a local SQLite database (`points.db` in the app data folder). Saved points appear on the map with their names. **Saved Points…** (in the Map menu, or the menu on Android) lists them newest first. Select points to delete them, or choose **Export CSV…**. On desktop, export opens a save dialog. On Android, export opens the system share sheet.
 
 ### Tile sources
 
@@ -90,7 +104,7 @@ The Android build bundles OpenSSL 3 so HTTPS tile servers work. It is built once
 ./scripts/run-tests.sh
 ```
 
-The unit tests cover geographic math, zoom behaviour, tile sources, overlay icons, the GNSS protocol parsers, and GPS configuration.
+The unit tests cover geographic math, zoom behaviour, tile sources, overlay icons, the GNSS protocol parsers, GPS configuration, map point rules, and the points database and CSV export.
 
 The serial-port test runs against a real receiver only when you point it at one:
 

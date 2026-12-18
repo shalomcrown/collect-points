@@ -27,20 +27,24 @@ struct Parsed {
 };
 
 //--------------------------------------------------------------------------------
+//================================================================================
 // Little-endian readers (all supported GNSS binary protocols are little-endian)
 std::uint16_t readU16(const std::uint8_t* p) {
     return static_cast<std::uint16_t>(p[0] | (p[1] << 8));
 }
 
+//================================================================================
 std::uint32_t readU32(const std::uint8_t* p) {
     return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
            (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
+//================================================================================
 std::int32_t readI32(const std::uint8_t* p) {
     return static_cast<std::int32_t>(readU32(p));
 }
 
+//================================================================================
 double readF64(const std::uint8_t* p) {
     const std::uint64_t bits = readU32(p) | (static_cast<std::uint64_t>(readU32(p + 4)) << 32);
     double value = 0.0;
@@ -48,6 +52,7 @@ double readF64(const std::uint8_t* p) {
     return value;
 }
 
+//================================================================================
 float readF32(const std::uint8_t* p) {
     const std::uint32_t bits = readU32(p);
     float value = 0.0f;
@@ -58,6 +63,7 @@ float readF32(const std::uint8_t* p) {
 //--------------------------------------------------------------------------------
 // Checksums
 
+//================================================================================
 // CRC-16/XMODEM (poly 0x1021, init 0, no reflection). Same as SBFParser.java's table.
 std::uint16_t sbfCrc16(const std::uint8_t* p, std::size_t n) {
     std::uint16_t crc = 0;
@@ -71,6 +77,7 @@ std::uint16_t sbfCrc16(const std::uint8_t* p, std::size_t n) {
     return crc;
 }
 
+//================================================================================
 // Reflected CRC-32 (poly 0xEDB88320) with init 0 and no final XOR. Matches NovatelParser.java.
 std::uint32_t novatelCrc32(const std::uint8_t* p, std::size_t n) {
     std::uint32_t crc = 0;
@@ -83,6 +90,7 @@ std::uint32_t novatelCrc32(const std::uint8_t* p, std::size_t n) {
     return crc;
 }
 
+//================================================================================
 int hexValue(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -93,6 +101,7 @@ int hexValue(char c) {
 //--------------------------------------------------------------------------------
 // NMEA helpers
 
+//================================================================================
 std::vector<std::string> splitFields(const std::string& text) {
     std::vector<std::string> fields;
     std::string current;
@@ -108,6 +117,7 @@ std::vector<std::string> splitFields(const std::string& text) {
     return fields;
 }
 
+//================================================================================
 std::optional<double> parseDouble(const std::string& text) {
     if (text.empty()) return std::nullopt;
     try {
@@ -117,6 +127,7 @@ std::optional<double> parseDouble(const std::string& text) {
     }
 }
 
+//================================================================================
 std::optional<int> parseInt(const std::string& text) {
     if (text.empty()) return std::nullopt;
     try {
@@ -126,6 +137,7 @@ std::optional<int> parseInt(const std::string& text) {
     }
 }
 
+//================================================================================
 // NMEA encodes coordinates as ddmm.mmmm (latitude) or dddmm.mmmm (longitude).
 std::optional<double> parseNmeaCoordinate(const std::string& value, const std::string& hemisphere) {
     const auto dot = value.find('.');
@@ -142,6 +154,7 @@ std::optional<double> parseNmeaCoordinate(const std::string& value, const std::s
     return result;
 }
 
+//================================================================================
 Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     const std::size_t limit = std::min(n, kMaxNmeaBytes);
     const std::uint8_t* end = std::find(p, p + limit, static_cast<std::uint8_t>('\n'));
@@ -187,7 +200,7 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.protocol = GnssProtocol::Nmea;
             fix.lat = *lat;
             fix.lon = *lon;
-            fix.altitudeMsl = parseDouble(fields[9]).value_or(0.0);
+            fix.altitudeMsl = parseDouble(fields[9]).value_or(std::numeric_limits<double>::quiet_NaN());
             if (fix.horizontalAccuracyMeters < 0.0 && telemetry.hdop >= 0.0) {
                 fix.horizontalAccuracyMeters = telemetry.hdop * kUereMeters;
             }
@@ -239,6 +252,7 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
 //--------------------------------------------------------------------------------
 // u-blox UBX: 0xB5 0x62, class, id, length (LE16), payload, Fletcher-8 (CK_A, CK_B)
 
+//================================================================================
 Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     if (n < 2) return {Result::NeedMore, 0, GnssProtocol::None, std::nullopt};
     if (p[1] != 0x62) return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
@@ -299,6 +313,7 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
 //--------------------------------------------------------------------------------
 // Septentrio SBF: '$' '@', CRC-16 (LE16, over bytes 4..length), id (LE16, low 13 bits), length (LE16)
 
+//================================================================================
 Parsed parseSbf(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     if (n < 2) return {Result::NeedMore, 0, GnssProtocol::None, std::nullopt};
     if (p[1] != 0x40) return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
@@ -341,6 +356,7 @@ Parsed parseSbf(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
 // NovAtel binary (long header): 0xAA 0x44 0x12, headerLength@3, messageId@4 (LE16),
 // messageLength@8 (LE16), payload, CRC-32 (LE32, over everything before it)
 
+//================================================================================
 Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     if (n < 2) return {Result::NeedMore, 0, GnssProtocol::None, std::nullopt};
     if (p[1] != 0x44) return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
@@ -391,6 +407,7 @@ Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     return parsed;
 }
 
+//================================================================================
 Parsed parseFrame(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     switch (p[0]) {
         case '$':
@@ -411,6 +428,7 @@ Parsed parseFrame(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
 GnssStreamParser::GnssStreamParser(FixHandler onFix)
     : m_onFix(std::move(onFix)) {}
 
+//================================================================================
 void GnssStreamParser::recordProtocol(GnssProtocol protocol) {
     if (protocol == GnssProtocol::None) return;
     // Binary protocols take precedence over NMEA because most receivers output NMEA alongside binary.
@@ -420,6 +438,7 @@ void GnssStreamParser::recordProtocol(GnssProtocol protocol) {
     }
 }
 
+//================================================================================
 int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
     m_buffer.insert(m_buffer.end(), data, data + size);
 
@@ -449,6 +468,7 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
     return found;
 }
 
+//================================================================================
 void GnssStreamParser::reset() {
     m_buffer.clear();
     m_validFrames = 0;

@@ -4,7 +4,7 @@ project(point-collector VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql)
 if(ANDROID)
     # Without Positioning the GPS code is compiled out and the app silently gets no location.
     find_package(Qt6 REQUIRED COMPONENTS Positioning)
@@ -39,6 +39,11 @@ set(POINT_COLLECTOR_SOURCES
         src/MapWidget.cpp
         src/OverlayIcons.cpp
         src/TileSourceDialog.cpp
+        src/MapPoint.cpp
+        src/PointDatabase.cpp
+        src/MapPointDialog.cpp
+        src/OpenProjectDialog.cpp
+        src/SavedPointsDialog.cpp
         src/MainWindow.cpp
 )
 
@@ -74,6 +79,7 @@ if(ANDROID)
                     "${CMAKE_SOURCE_DIR}/resources/point-collector.svg"
                     "${CMAKE_SOURCE_DIR}/android/AndroidManifest.xml"
                     "${CMAKE_SOURCE_DIR}/android/src/com/kirayim/pointcollector/UsbSerialHelper.java"
+                    "${CMAKE_SOURCE_DIR}/android/src/com/kirayim/pointcollector/ShareHelper.java"
                     "${CMAKE_SOURCE_DIR}/android/res/drawable/ic_launcher_foreground.xml"
                     "${CMAKE_SOURCE_DIR}/android/res/mipmap-anydpi-v26/ic_launcher.xml"
                     "${CMAKE_SOURCE_DIR}/android/res/mipmap-anydpi-v26/ic_launcher_round.xml"
@@ -111,6 +117,7 @@ target_link_libraries(point-collector PRIVATE
         Qt::Gui
         Qt::Widgets
         Qt::Network
+        Qt::Sql
 )
 if(TARGET Qt6::Positioning)
     target_link_libraries(point-collector PRIVATE Qt6::Positioning)
@@ -140,6 +147,8 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/gnss_protocol_test.cpp
             tests/gps_config_test.cpp
             tests/serial_gps_test.cpp
+            tests/map_point_test.cpp
+            tests/point_database_test.cpp
             ${POINT_COLLECTOR_SOURCES}
     )
     target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")
@@ -151,6 +160,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             Qt::Gui
             Qt::Widgets
             Qt::Network
+            Qt::Sql
     )
     if(TARGET Qt6::Positioning)
         target_link_libraries(point_collector_tests PRIVATE Qt6::Positioning)
@@ -188,7 +198,7 @@ if(WIN32)
 
     file(GLOB _qt_dlls "${QT_TARGET_PREFIX}/bin/*.dll")
     install(FILES ${_qt_dlls} DESTINATION ${CMAKE_INSTALL_BINDIR})
-    foreach(_plugin platforms styles imageformats iconengines tls position)
+    foreach(_plugin platforms styles imageformats iconengines tls position sqldrivers)
         if(EXISTS "${QT_TARGET_PREFIX}/plugins/${_plugin}")
             install(DIRECTORY "${QT_TARGET_PREFIX}/plugins/${_plugin}"
                     DESTINATION ${CMAKE_INSTALL_BINDIR})

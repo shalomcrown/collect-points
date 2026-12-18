@@ -103,6 +103,26 @@ void MapWidget::setGpsHudInfo(const GpsHudInfo& info) {
 }
 
 //================================================================================
+void MapWidget::setSavedPoints(const QVector<SavedPointMarker>& points) {
+    m_savedPoints = points;
+    update();
+}
+
+//================================================================================
+void MapWidget::setProjectName(const QString& project) {
+    m_projectName = project;
+    update();
+}
+
+//================================================================================
+GeoCoord MapWidget::screenToLatLon(QPointF pos) const {
+    const QPointF centerPx = Geo::latLonToWorldPixel(m_centerLat, m_centerLon, m_zoom);
+    return Geo::worldPixelToLatLon(centerPx.x() - width() * 0.5 + pos.x(),
+                                   centerPx.y() - height() * 0.5 + pos.y(),
+                                   m_zoom);
+}
+
+//================================================================================
 void MapWidget::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -171,6 +191,52 @@ void MapWidget::paintEvent(QPaintEvent*) {
         painter.drawEllipse(screenPos, 7.0, 7.0);
     }
 
+    // Saved map points with their names.
+    {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QFont pointFont = font();
+        pointFont.setPointSize(8);
+        painter.setFont(pointFont);
+        const QFontMetrics pointMetrics(pointFont);
+        for (const SavedPointMarker& marker : m_savedPoints) {
+            const QPointF px = Geo::latLonToWorldPixel(marker.lat, marker.lon, m_zoom);
+            const QPointF pos(px.x() - topLeftX, px.y() - topLeftY);
+            if (pos.x() < -120 || pos.y() < -40 || pos.x() > width() + 120 || pos.y() > height() + 40) {
+                continue;
+            }
+            painter.setPen(QPen(Qt::white, 2));
+            painter.setBrush(QColor(255, 140, 0));
+            painter.drawEllipse(pos, 6.0, 6.0);
+
+            const int labelW = pointMetrics.horizontalAdvance(marker.name) + 10;
+            const QRect labelRect(static_cast<int>(pos.x()) + 9,
+                                  static_cast<int>(pos.y()) - pointMetrics.height() / 2 - 3,
+                                  labelW,
+                                  pointMetrics.height() + 6);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0, 0, 0, 150));
+            painter.drawRoundedRect(labelRect, 4, 4);
+            painter.setPen(Qt::white);
+            painter.drawText(labelRect, Qt::AlignCenter, marker.name);
+        }
+    }
+
+    // Red + at the centre: the spot a "Map Point" save uses.
+    {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QPointF c(width() / 2.0, height() / 2.0);
+        constexpr double kArm = 14.0;
+        const QLineF horizontal(c.x() - kArm, c.y(), c.x() + kArm, c.y());
+        const QLineF vertical(c.x(), c.y() - kArm, c.x(), c.y() + kArm);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(255, 255, 255, 220), 5));
+        painter.drawLine(horizontal);
+        painter.drawLine(vertical);
+        painter.setPen(QPen(QColor(220, 20, 20), 2.5));
+        painter.drawLine(horizontal);
+        painter.drawLine(vertical);
+    }
+
     // Coordinate & zoom badge (bottom-left)
     const QString coordText = QStringLiteral("%1, %2  |  z%3")
                                       .arg(m_centerLat, 0, 'f', 6)
@@ -225,6 +291,26 @@ void MapWidget::paintEvent(QPaintEvent*) {
         drawWrappedPill(topText, std::max(120, width() - 128), 12, false);
     }
 
+    // Active project badge (top-left on desktop, below the menu button on Android).
+    if (!m_projectName.isEmpty()) {
+        const QString projText = QStringLiteral("Project: %1").arg(m_projectName);
+        const int badgeW = std::min(width() - 80, fm.horizontalAdvance(projText) + 16);
+        const int badgeH = fm.height() + 8;
+#ifdef Q_OS_ANDROID
+        const int badgeY = 64;
+#else
+        const int badgeY = 12;
+#endif
+        const QRect projRect(12, badgeY, badgeW, badgeH);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setBrush(QColor(25, 118, 210, 200));
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(projRect, 6, 6);
+        painter.setPen(Qt::white);
+        painter.drawText(projRect.adjusted(8, 0, -8, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                         fm.elidedText(projText, Qt::ElideRight, badgeW - 16));
+    }
+
     // Bottom HUD pill: H/V accuracy, satellites used/in view, HDOP/PDOP.
     {
         QStringList parts;
@@ -265,6 +351,11 @@ void MapWidget::mousePressEvent(QMouseEvent* event) {
         m_lastDragPos = event->pos();
         setCursor(Qt::ClosedHandCursor);
         event->accept();
+    } else if (event->button() == Qt::RightButton) {
+        // Desktop shortcut for the Map Point dialog. Touch screens use the overlay button.
+        const GeoCoord clicked = screenToLatLon(event->position());
+        emit mapPointRequested(clicked.lat, clicked.lon);
+        event->accept();
     }
 }
 
@@ -294,11 +385,7 @@ void MapWidget::mouseReleaseEvent(QMouseEvent* event) {
 //================================================================================
 void MapWidget::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        const QPointF centerPx = Geo::latLonToWorldPixel(m_centerLat, m_centerLon, m_zoom);
-        const QPointF clickWorld(
-                centerPx.x() - width() * 0.5 + event->position().x(),
-                centerPx.y() - height() * 0.5 + event->position().y());
-        const GeoCoord clicked = Geo::worldPixelToLatLon(clickWorld.x(), clickWorld.y(), m_zoom);
+        const GeoCoord clicked = screenToLatLon(event->position());
         setCenter(clicked.lat, clicked.lon);
         zoomIn();
         event->accept();
