@@ -1,8 +1,57 @@
 cmake_minimum_required(VERSION 4.4)
-project(point-collector VERSION 0.1.0 LANGUAGES CXX)
+project(point-collector VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_C_STANDARD 99)
+
+include(FetchContent)
+FetchContent_Declare(
+        rtklib
+        URL https://github.com/rtklibexplorer/RTKLIB/archive/refs/tags/b34k.tar.gz
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(rtklib)
+
+set(RTKLIB_SRC "${rtklib_SOURCE_DIR}/src")
+add_library(rtklib_convrnx STATIC
+        "${RTKLIB_SRC}/rtkcmn.c"
+        "${RTKLIB_SRC}/trace.c"
+        "${RTKLIB_SRC}/rinex.c"
+        "${RTKLIB_SRC}/sbas.c"
+        "${RTKLIB_SRC}/preceph.c"
+        "${RTKLIB_SRC}/rcvraw.c"
+        "${RTKLIB_SRC}/convrnx.c"
+        "${RTKLIB_SRC}/rtcm.c"
+        "${RTKLIB_SRC}/rtcm2.c"
+        "${RTKLIB_SRC}/rtcm3.c"
+        "${RTKLIB_SRC}/rtcm3e.c"
+        "${RTKLIB_SRC}/pntpos.c"
+        "${RTKLIB_SRC}/ephemeris.c"
+        "${RTKLIB_SRC}/ionex.c"
+        "${RTKLIB_SRC}/rcv/novatel.c"
+        "${RTKLIB_SRC}/rcv/ublox.c"
+        "${RTKLIB_SRC}/rcv/crescent.c"
+        "${RTKLIB_SRC}/rcv/skytraq.c"
+        "${RTKLIB_SRC}/rcv/javad.c"
+        "${RTKLIB_SRC}/rcv/nvs.c"
+        "${RTKLIB_SRC}/rcv/binex.c"
+        "${RTKLIB_SRC}/rcv/rt17.c"
+        "${RTKLIB_SRC}/rcv/septentrio.c"
+        "${RTKLIB_SRC}/rcv/swiftnav.c"
+        "${RTKLIB_SRC}/rcv/unicore.c"
+)
+target_include_directories(rtklib_convrnx PUBLIC "${RTKLIB_SRC}")
+target_compile_definitions(rtklib_convrnx PUBLIC
+        ENAGLO ENAQZS ENAGAL ENACMP ENAIRN NFREQ=3 NEXOBS=3
+)
+if(UNIX)
+    target_link_libraries(rtklib_convrnx PUBLIC m)
+endif()
+if(WIN32)
+    target_link_libraries(rtklib_convrnx PUBLIC winmm)
+endif()
+set_target_properties(rtklib_convrnx PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql)
 if(ANDROID)
@@ -40,9 +89,13 @@ set(POINT_COLLECTOR_SOURCES
         src/OverlayIcons.cpp
         src/TileSourceDialog.cpp
         src/MapPoint.cpp
+        src/LocalPointAverager.cpp
         src/PointDatabase.cpp
+        src/RinexConverter.cpp
+        src/PointCollectionJob.cpp
         src/MapPointDialog.cpp
         src/OpenProjectDialog.cpp
+        src/PpkFinishDialog.cpp
         src/SavedPointsDialog.cpp
         src/MainWindow.cpp
 )
@@ -113,6 +166,7 @@ if(ANDROID)
     cmake_language(DEFER CALL add_dependencies point-collector_make_aab android_icons)
 endif()
 target_link_libraries(point-collector PRIVATE
+        rtklib_convrnx
         Qt::Core
         Qt::Gui
         Qt::Widgets
@@ -149,6 +203,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/serial_gps_test.cpp
             tests/map_point_test.cpp
             tests/point_database_test.cpp
+            tests/averaging_ppk_test.cpp
             ${POINT_COLLECTOR_SOURCES}
     )
     target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")
@@ -156,6 +211,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     set_target_properties(point_collector_tests PROPERTIES AUTOMOC ON AUTORCC ON)
     target_link_libraries(point_collector_tests PRIVATE
             GTest::gtest
+            rtklib_convrnx
             Qt::Core
             Qt::Gui
             Qt::Widgets

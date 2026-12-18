@@ -1,11 +1,13 @@
 #include "SavedPointsDialog.h"
 
 #include "PointDatabase.h"
+#include "PpkFinishDialog.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -71,11 +73,12 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
                            ? tr("Saved Points")
                            : tr("Saved Points — %1").arg(m_projectFilter));
 
-    m_table = new QTableWidget(0, 13, this);
+    m_table = new QTableWidget(0, 16, this);
     m_table->setHorizontalHeaderLabels({
             tr("Name"), tr("Project"), tr("Date/time (UTC)"), tr("Lat"), tr("Lon"), tr("Alt (m)"),
-            tr("Method"), tr("H acc (m)"), tr("V acc (m)"), tr("GPS type"), tr("Sats used/view"),
-            tr("HDOP"), tr("PDOP")});
+            tr("Method"), tr("Avg H SD (m)"), tr("Avg V SD (m)"),
+            tr("H acc (m)"), tr("V acc (m)"), tr("GPS type"), tr("Sats used/view"),
+            tr("HDOP"), tr("PDOP"), tr("PPK")});
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -93,17 +96,29 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
 #endif
 
     m_deleteButton = new QPushButton(tr("Delete"), this);
+    m_ppkButton = new QPushButton(tr("PPK / RINEX..."), this);
     m_exportButton = new QPushButton(tr("Export CSV..."), this);
     auto* closeButton = new QPushButton(tr("Close"), this);
     connect(m_deleteButton, &QPushButton::clicked, this, &SavedPointsDialog::deleteSelected);
+    connect(m_ppkButton, &QPushButton::clicked, this, &SavedPointsDialog::openPpkForSelected);
     connect(m_exportButton, &QPushButton::clicked, this, &SavedPointsDialog::exportCsv);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
-        m_deleteButton->setEnabled(!m_table->selectionModel()->selectedRows().isEmpty());
+        const auto rows = m_table->selectionModel()->selectedRows();
+        m_deleteButton->setEnabled(!rows.isEmpty());
+        bool hasPpk = false;
+        if (rows.size() == 1) {
+            const int r = rows.first().row();
+            if (r >= 0 && r < m_records.size()) {
+                hasPpk = !m_records[r].ppkFile.isEmpty() && QFileInfo::exists(m_records[r].ppkFile);
+            }
+        }
+        m_ppkButton->setEnabled(hasPpk);
     });
 
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(m_deleteButton);
+    buttons->addWidget(m_ppkButton);
     buttons->addStretch(1);
     buttons->addWidget(m_exportButton);
     buttons->addWidget(closeButton);
@@ -130,9 +145,9 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
 
 //================================================================================
 void SavedPointsDialog::reload() {
-    const QList<PointRecord> records = m_database.list(m_projectFilter);
+    m_records = m_database.list(m_projectFilter);
     m_table->setRowCount(0);
-    for (const PointRecord& r : records) {
+    for (const PointRecord& r : m_records) {
         const int row = m_table->rowCount();
         m_table->insertRow(row);
 
@@ -141,6 +156,7 @@ void SavedPointsDialog::reload() {
                                               r.satsInView ? QString::number(*r.satsInView) : QStringLiteral("—"))
                 : QString();
         const std::optional<double> displayAlt = r.alt ? r.alt : r.gpsAlt;
+        const QString ppkName = r.ppkFile.isEmpty() ? QString() : QFileInfo(r.ppkFile).fileName();
         const QStringList cells = {
             r.name,
             r.project,
@@ -148,13 +164,16 @@ void SavedPointsDialog::reload() {
             QString::number(r.lat, 'f', 7),
             QString::number(r.lon, 'f', 7),
             optionalText(displayAlt, 2),
-            r.method == PointMethod::GpsCoordinates ? tr("GPS") : tr("Map"),
+            pointMethodDisplayName(r.method),
+            optionalText(r.avgHStdM, 3),
+            optionalText(r.avgVStdM, 3),
             optionalText(r.hAccM, 2),
             optionalText(r.vAccM, 2),
             r.gpsType,
             sats,
             optionalText(r.hdop, 2),
             optionalText(r.pdop, 2),
+            ppkName,
         };
         for (int col = 0; col < cells.size(); ++col) {
             auto* item = new QTableWidgetItem(cells[col]);
@@ -164,7 +183,19 @@ void SavedPointsDialog::reload() {
     }
     m_table->resizeColumnsToContents();
     m_deleteButton->setEnabled(false);
-    m_exportButton->setEnabled(!records.isEmpty());
+    m_ppkButton->setEnabled(false);
+    m_exportButton->setEnabled(!m_records.isEmpty());
+}
+
+//================================================================================
+void SavedPointsDialog::openPpkForSelected() {
+    const auto rows = m_table->selectionModel()->selectedRows();
+    if (rows.size() != 1) return;
+    const int r = rows.first().row();
+    if (r < 0 || r >= m_records.size()) return;
+
+    PpkFinishDialog dialog(m_records[r], GnssProtocol::None, this);
+    dialog.exec();
 }
 
 //================================================================================

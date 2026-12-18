@@ -5,6 +5,7 @@
 #include "MapWidget.h"
 #include "OpenProjectDialog.h"
 #include "OverlayIcons.h"
+#include "PpkFinishDialog.h"
 #include "SavedPointsDialog.h"
 #include "TileSourceDialog.h"
 #include "point_collector_version.h"
@@ -13,7 +14,11 @@
 #include <QActionGroup>
 #include <QDateTime>
 #include <QDebug>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QSettings>
+#include <QVBoxLayout>
 #include <cmath>
 #include <QApplication>
 #include <QMenu>
@@ -47,7 +52,38 @@ MainWindow::MainWindow(QWidget* parent)
       m_agps(this) {
     setWindowTitle(QStringLiteral("Point Collector"));
     resize(1024, 720);
-    setCentralWidget(m_map);
+
+    // Non-blocking banner docked above the map while background averaging or PPK runs.
+    auto* central = new QWidget(this);
+    m_collectionBanner = new QFrame(central);
+    m_collectionBanner->setStyleSheet(QStringLiteral(
+            "QFrame { background-color: #1565c0; color: white; padding: 4px 8px; }"
+            "QLabel { color: white; font-weight: bold; }"
+            "QPushButton { background-color: rgba(255,255,255,230); color: #111; "
+            "  border: none; border-radius: 4px; padding: 4px 8px; font-weight: bold; }"));
+    m_collectionLabel = new QLabel(m_collectionBanner);
+    m_collectionLabel->setWordWrap(true);
+    m_collectionFinishBtn = new QPushButton(QStringLiteral("Finish & Save"), m_collectionBanner);
+    m_collectionCancelBtn = new QPushButton(QStringLiteral("Cancel"), m_collectionBanner);
+    connect(m_collectionFinishBtn, &QPushButton::clicked, this, [this]() {
+        if (m_collectionJob) m_collectionJob->finishNow();
+    });
+    connect(m_collectionCancelBtn, &QPushButton::clicked, this, [this]() {
+        if (m_collectionJob) m_collectionJob->cancel();
+    });
+    auto* bannerLayout = new QHBoxLayout(m_collectionBanner);
+    bannerLayout->setContentsMargins(6, 4, 6, 4);
+    bannerLayout->addWidget(m_collectionLabel, 1);
+    bannerLayout->addWidget(m_collectionFinishBtn);
+    bannerLayout->addWidget(m_collectionCancelBtn);
+    m_collectionBanner->hide();
+
+    auto* centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    centralLayout->addWidget(m_collectionBanner);
+    centralLayout->addWidget(m_map, 1);
+    setCentralWidget(central);
 
     m_tileSources = TileSourceRegistry::loadAll();
     m_activeSourceId = TileSourceRegistry::loadActiveSourceId();
@@ -66,6 +102,15 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_gps, &LocalGpsService::hudInfoChanged, this, &MainWindow::onGpsHudChanged);
     connect(&m_serialGps, &SerialGpsReader::positionUpdated, this, &MainWindow::onGpsPosition);
     connect(&m_serialGps, &SerialGpsReader::hudInfoChanged, this, &MainWindow::onGpsHudChanged);
+    connect(&m_serialGps, &SerialGpsReader::averagingStatusUpdated, this, [this](const GnssAveragingStatus& s) {
+        if (m_collectionJob) m_collectionJob->onDeviceAveragingStatus(s);
+    });
+    connect(&m_serialGps, &SerialGpsReader::rawFrameReceived, this, [this](GnssProtocol p, const QByteArray& f) {
+        if (m_collectionJob) m_collectionJob->onRawFrame(p, f);
+    });
+    connect(&m_serialGps, &SerialGpsReader::septentrioPortDetected, this, [this](const QString& port) {
+        if (m_collectionJob) m_collectionJob->onSeptentrioPortDetected(port);
+    });
     connect(m_map, &MapWidget::mapPointRequested, this, &MainWindow::openMapPointDialog);
     connect(&m_serialGps, &SerialGpsReader::statusChanged, this, [this](const QString& status) {
         m_lastGpsStatus = status;
@@ -307,6 +352,9 @@ void MainWindow::setKeepScreenOn(bool enabled) {
 
 //================================================================================
 void MainWindow::applyGpsConfig(const GpsConfig& config) {
+    if (m_collectionJob && m_collectionJob->isActive()) {
+        m_collectionJob->cancel();
+    }
     m_gpsConfig = config;
     m_serialGps.stop();
     m_gps.stop();
@@ -369,16 +417,30 @@ void MainWindow::openMapPointDialog(double lat, double lon) {
                              QStringLiteral("The points database is not open, so the point cannot be saved."));
         return;
     }
+    if (m_collectionJob && m_collectionJob->isActive()) {
+        QMessageBox::information(this, QStringLiteral("Map Point"),
+                                 QStringLiteral("A background point collection is already running. "
+                                                "Finish or cancel it before starting another."));
+        return;
+    }
 
     MapPointContext context;
     context.mapLat = lat;
     context.mapLon = lon;
     context.gps = currentGpsSnapshot();
+    context.externalProtocol = (m_gpsConfig.source == GpsConfig::Source::ExternalSerial && m_serialGps.isRunning())
+            ? m_serialGps.primaryProtocol()
+            : GnssProtocol::None;
     context.project = m_activeProject;
     context.suggestedName = QStringLiteral("PT-%1").arg(m_points.count(m_activeProject) + 1, 3, 10, QLatin1Char('0'));
 
     MapPointDialog dialog(context, this);
     if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    if (dialog.isBackgroundCollection()) {
+        startBackgroundCollection(dialog.collectionOptions());
         return;
     }
 
@@ -392,6 +454,67 @@ void MainWindow::openMapPointDialog(double lat, double lon) {
         return;
     }
     refreshSavedPointMarkers();
+}
+
+//================================================================================
+void MainWindow::startBackgroundCollection(const CollectionOptions& options) {
+    if (m_collectionJob) {
+        m_collectionJob->deleteLater();
+        m_collectionJob = nullptr;
+    }
+
+    m_collectionJob = new PointCollectionJob(options, &m_serialGps, currentGpsSnapshot(), this);
+    connect(m_collectionJob, &PointCollectionJob::progressChanged, this, &MainWindow::onCollectionProgress);
+    connect(m_collectionJob, &PointCollectionJob::completed, this, &MainWindow::onCollectionCompleted);
+    connect(m_collectionJob, &PointCollectionJob::cancelled, this, &MainWindow::onCollectionCancelled);
+
+    QString error;
+    if (!m_collectionJob->start(&error)) {
+        m_collectionJob->deleteLater();
+        m_collectionJob = nullptr;
+        QMessageBox::warning(this, QStringLiteral("GPS Collection"), error);
+        return;
+    }
+
+    m_collectionBanner->show();
+    QTimer::singleShot(0, this, &MainWindow::layoutOverlayControls);
+}
+
+//================================================================================
+void MainWindow::onCollectionProgress(const CollectionProgress& progress) {
+    m_collectionLabel->setText(QStringLiteral("%1 — %2").arg(progress.pointName, progress.summary));
+}
+
+//================================================================================
+void MainWindow::onCollectionCompleted(const PointRecord& record, GnssProtocol ppkProtocol) {
+    m_collectionBanner->hide();
+    QTimer::singleShot(0, this, &MainWindow::layoutOverlayControls);
+
+    if (m_collectionJob) {
+        m_collectionJob->deleteLater();
+        m_collectionJob = nullptr;
+    }
+
+    QString error;
+    if (!m_points.insert(record, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Map Point"),
+                             QStringLiteral("Could not save the collected point:\n%1").arg(error));
+        return;
+    }
+    refreshSavedPointMarkers();
+
+    PpkFinishDialog dialog(record, ppkProtocol, this);
+    dialog.exec();
+}
+
+//================================================================================
+void MainWindow::onCollectionCancelled() {
+    m_collectionBanner->hide();
+    QTimer::singleShot(0, this, &MainWindow::layoutOverlayControls);
+    if (m_collectionJob) {
+        m_collectionJob->deleteLater();
+        m_collectionJob = nullptr;
+    }
 }
 
 //================================================================================
@@ -413,11 +536,12 @@ void MainWindow::openProjectDialog() {
                              QStringLiteral("The points database is not open."));
         return;
     }
-    OpenProjectDialog dialog(m_points.projects(), m_activeProject, this);
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
+    OpenProjectDialog dialog(m_points, m_activeProject, this);
+    if (dialog.exec() == QDialog::Accepted) {
+        setActiveProject(dialog.selectedProject());
+    } else if (dialog.activeProjectDeleted()) {
+        setActiveProject(QString());
     }
-    setActiveProject(dialog.selectedProject());
 }
 
 //================================================================================
@@ -449,6 +573,9 @@ void MainWindow::refreshSavedPointMarkers() {
 void MainWindow::onGpsPosition(double lat, double lon, double altitudeMsl, double accuracyMeters) {
     m_lastGpsPosition = GeoCoord{lat, lon, altitudeMsl, true};
     m_map->setGpsPosition(lat, lon, accuracyMeters);
+    if (m_collectionJob && m_collectionJob->isActive()) {
+        m_collectionJob->onPositionUpdate(lat, lon, altitudeMsl, currentGpsSnapshot());
+    }
     if (!m_centeredOnFirstGpsFix) {
         m_centeredOnFirstGpsFix = true;
         m_map->setCenter(lat, lon);

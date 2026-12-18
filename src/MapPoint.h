@@ -22,8 +22,14 @@ struct GpsSnapshot {
 };
 
 //================================================================================
-// Ways of mapping a point. More will be added later.
-enum class PointMethod { MapCoordinates, GpsCoordinates };
+// Ways of mapping a point.
+enum class PointMethod {
+    MapCoordinates,
+    GpsCoordinates,
+    LocalAveraging,
+    DeviceAveraging,
+    PpkOnly,
+};
 
 //================================================================================
 struct PointRecord {
@@ -46,6 +52,9 @@ struct PointRecord {
     std::optional<int> satsInView;
     std::optional<double> hdop;
     std::optional<double> pdop;
+    std::optional<double> avgHStdM;  // final horizontal SD from averaging; empty if not averaging
+    std::optional<double> avgVStdM;  // final vertical SD from averaging; empty if not averaging
+    QString ppkFile;       // local path to raw PPK recording, empty if none
 };
 
 //================================================================================
@@ -61,3 +70,5 @@ PointRecord makePointRecord(const QString& name, PointMethod method, double mapL
 
 //================================================================================
 QString pointMethodToString(PointMethod method);
+PointMethod pointMethodFromString(const QString& text);
+QString pointMethodDisplayName(PointMethod method);

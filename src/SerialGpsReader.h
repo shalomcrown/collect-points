@@ -36,11 +36,20 @@ public:
     bool isRunning() const;
     bool write(const QByteArray& data);
 
+    //================================================================================
+    GnssProtocol primaryProtocol() const { return m_parser.primaryProtocol(); }
+
+    //================================================================================
+    QString detectedSeptentrioPort() const { return m_septentrioPort; }
+
 signals:
     void positionUpdated(double lat, double lon, double altitudeMsl, double accuracyMeters);
     void baudRateLocked(int baudRate);
     void statusChanged(const QString& message);
     void hudInfoChanged(const GpsHudInfo& info);
+    void averagingStatusUpdated(const GnssAveragingStatus& status);
+    void rawFrameReceived(GnssProtocol protocol, const QByteArray& frame);
+    void septentrioPortDetected(const QString& port);
 
 private:
     bool tryBaudRate(int baudRate);
@@ -59,6 +68,7 @@ private:
     QSocketNotifier* m_notifier = nullptr;
     QTimer* m_dwellTimer = nullptr;
     GnssStreamParser m_parser;
+    QString m_septentrioPort;
 
     bool m_autoBaud = false;
     bool m_locked = false;

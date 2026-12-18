@@ -26,6 +26,7 @@ public:
     int count(const QString& projectFilter = {}) const;                // empty = all
     QStringList projects() const;                                      // distinct non-empty names, sorted
     bool remove(qint64 id, QString* error = nullptr);
+    int removeProject(const QString& project, QString* error = nullptr);  // returns deleted count, or -1 on error
 
     static QString defaultPath();
 

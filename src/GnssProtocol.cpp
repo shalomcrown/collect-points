@@ -1,17 +1,20 @@
 #include "GnssProtocol.h"
+#include "GeoCoord.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 
 namespace {
 
 // Largest binary frame we will wait for. Anything longer is treated as line noise.
-constexpr std::size_t kMaxFrameBytes = 4096;
-constexpr std::size_t kMaxNmeaBytes = 256;
+constexpr std::size_t kMaxFrameBytes = 8192;
+constexpr std::size_t kMaxNmeaBytes = 512;
 
 // Rough user-equivalent range error, used to turn HDOP into a metres estimate.
 constexpr double kUereMeters = 5.0;
@@ -24,6 +27,8 @@ struct Parsed {
     std::size_t consumed = 0;
     GnssProtocol protocol = GnssProtocol::None;
     std::optional<GnssFix> fix;
+    std::optional<GnssAveragingStatus> averaging;
+    bool binaryFrame = false;
 };
 
 //--------------------------------------------------------------------------------
@@ -273,7 +278,7 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
     }
 
-    Parsed parsed{Result::Frame, total, GnssProtocol::Ubx, std::nullopt};
+    Parsed parsed{Result::Frame, total, GnssProtocol::Ubx, std::nullopt, std::nullopt, true};
     const std::uint8_t messageClass = p[2];
     const std::uint8_t messageId = p[3];
     const std::uint8_t* payload = p + 6;
@@ -306,6 +311,29 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         fix.lat = readI32(payload + 8) * 1e-7;
         fix.altitudeMsl = readI32(payload + 16) / 1000.0;
         parsed.fix = fix;
+    } else if (messageClass == 0x01 && messageId == 0x3B && length >= 40) {
+        // NAV-SVIN: dur@8 (s), meanX/Y/Z@12/16/20 (cm), meanXHP/YHP/ZHP@24/25/26 (0.1 mm),
+        // meanAcc@28 (0.1 mm), obs@32, valid@36, active@37
+        GnssAveragingStatus status;
+        status.protocol = GnssProtocol::Ubx;
+        status.elapsedSeconds = static_cast<int>(readU32(payload + 8));
+        status.observations = static_cast<int>(readU32(payload + 32));
+        status.accuracy3dM = readU32(payload + 28) / 10000.0;
+        status.hStdM = status.accuracy3dM;
+        status.complete = (payload[36] != 0) && (payload[37] == 0);
+        status.active = (payload[37] != 0);
+
+        const double meanX = readI32(payload + 12) * 0.01 + static_cast<std::int8_t>(payload[24]) * 0.0001;
+        const double meanY = readI32(payload + 16) * 0.01 + static_cast<std::int8_t>(payload[25]) * 0.0001;
+        const double meanZ = readI32(payload + 20) * 0.01 + static_cast<std::int8_t>(payload[26]) * 0.0001;
+        if (std::hypot(meanX, meanY, meanZ) > 1000.0) {
+            const GeoCoord g = Geo::ecefToGeodetic(meanX, meanY, meanZ);
+            status.lat = g.lat;
+            status.lon = g.lon;
+            status.alt = g.alt;
+            status.hasPosition = g.valid;
+        }
+        parsed.averaging = status;
     }
     return parsed;
 }
@@ -326,7 +354,7 @@ Parsed parseSbf(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
     }
 
-    Parsed parsed{Result::Frame, length, GnssProtocol::Sbf, std::nullopt};
+    Parsed parsed{Result::Frame, length, GnssProtocol::Sbf, std::nullopt, std::nullopt, true};
     const std::uint16_t blockId = readU16(p + 4) & 0x1FFF;
 
     if (blockId == 4007 && length >= 94) {
@@ -376,7 +404,7 @@ Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
     }
 
-    Parsed parsed{Result::Frame, total, GnssProtocol::NovatelBinary, std::nullopt};
+    Parsed parsed{Result::Frame, total, GnssProtocol::NovatelBinary, std::nullopt, std::nullopt, true};
     const std::uint16_t messageId = readU16(p + 4);
 
     if (messageId == 42 && messageLength >= 52) {
@@ -407,18 +435,100 @@ Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     return parsed;
 }
 
+//--------------------------------------------------------------------------------
+// NovAtel ASCII: #AVEPOSA,<hdr>;lat,lon,hgt,latStd,lonStd,hgtStd,status,aveTime,samples*crc32\r\n
+
+//================================================================================
+Parsed parseNovatelAscii(const std::uint8_t* p, std::size_t n) {
+    const std::size_t limit = std::min(n, kMaxNmeaBytes);
+    const std::uint8_t* end = static_cast<const std::uint8_t*>(std::memchr(p, '\n', limit));
+    if (!end) {
+        return {limit < kMaxNmeaBytes ? Result::NeedMore : Result::NotAFrame, 0, GnssProtocol::None};
+    }
+
+    const std::size_t consumed = static_cast<std::size_t>(end - p) + 1;
+    std::string line(reinterpret_cast<const char*>(p), consumed);
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+
+    const std::size_t star = line.rfind('*');
+    if (star == std::string::npos || star + 9 != line.size()) {
+        return {Result::NotAFrame, 0, GnssProtocol::None};
+    }
+
+    const std::uint32_t computed = novatelCrc32(p + 1, star - 1);
+    std::uint32_t expected = 0;
+    try {
+        expected = static_cast<std::uint32_t>(std::stoul(line.substr(star + 1), nullptr, 16));
+    } catch (...) {
+        return {Result::NotAFrame, 0, GnssProtocol::None};
+    }
+    if (computed != expected) {
+        return {Result::NotAFrame, 0, GnssProtocol::None};
+    }
+
+    Parsed parsed{Result::Frame, consumed, GnssProtocol::NovatelBinary, std::nullopt, std::nullopt, false};
+    const std::size_t semi = line.find(';');
+    if (semi == std::string::npos || semi >= star) {
+        return parsed;
+    }
+
+    const std::string header = line.substr(1, semi - 1);
+    const std::string body = line.substr(semi + 1, star - semi - 1);
+    if (header.rfind("AVEPOSA,", 0) == 0 || header == "AVEPOSA") {
+        const std::vector<std::string> fields = splitFields(body);
+        if (fields.size() >= 9) {
+            const auto lat = parseDouble(fields[0]);
+            const auto lon = parseDouble(fields[1]);
+            const auto hgt = parseDouble(fields[2]);
+            const auto latStd = parseDouble(fields[3]);
+            const auto lonStd = parseDouble(fields[4]);
+            const auto hgtStd = parseDouble(fields[5]);
+            if (lat && lon && hgt) {
+                GnssAveragingStatus status;
+                status.protocol = GnssProtocol::NovatelBinary;
+                status.lat = *lat;
+                status.lon = *lon;
+                status.alt = *hgt;
+                status.hasPosition = true;
+                if (latStd && lonStd) status.hStdM = std::hypot(*latStd, *lonStd);
+                if (hgtStd) status.vStdM = *hgtStd;
+                status.complete = (fields[6] == "COMPLETE");
+                status.active = !status.complete;
+                if (const auto t = parseInt(fields[7])) status.elapsedSeconds = *t;
+                if (const auto s = parseInt(fields[8])) status.observations = *s;
+                parsed.averaging = status;
+            }
+        }
+    }
+    return parsed;
+}
+
+//================================================================================
+std::optional<std::string> matchSeptentrioPrompt(const std::uint8_t* p, std::size_t n) {
+    // Septentrio CLI prompts look like "USB1>", "USB2>", "COM1>", "COM2>", "COM3>", "COM4>".
+    if (n < 5) return std::nullopt;
+    const std::string head(reinterpret_cast<const char*>(p), 5);
+    if ((head.rfind("USB", 0) == 0 || head.rfind("COM", 0) == 0) &&
+        head[3] >= '1' && head[3] <= '4' && head[4] == '>') {
+        return head.substr(0, 4);
+    }
+    return std::nullopt;
+}
+
 //================================================================================
 Parsed parseFrame(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     switch (p[0]) {
         case '$':
-            if (n < 2) return {Result::NeedMore, 0, GnssProtocol::None, std::nullopt};
+            if (n < 2) return {Result::NeedMore, 0, GnssProtocol::None};
             return p[1] == '@' ? parseSbf(p, n, telemetry) : parseNmea(p, n, telemetry);
         case 0xB5:
             return parseUbx(p, n, telemetry);
         case 0xAA:
             return parseNovatel(p, n, telemetry);
+        case '#':
+            return parseNovatelAscii(p, n);
         default:
-            return {Result::NotAFrame, 0, GnssProtocol::None, std::nullopt};
+            return {Result::NotAFrame, 0, GnssProtocol::None};
     }
 }
 
@@ -445,6 +555,14 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
     int found = 0;
     std::size_t pos = 0;
     while (pos < m_buffer.size()) {
+        if (m_onPrompt) {
+            if (const auto prompt = matchSeptentrioPrompt(m_buffer.data() + pos, m_buffer.size() - pos)) {
+                m_onPrompt(*prompt);
+                pos += 5;
+                continue;
+            }
+        }
+
         const Parsed parsed = parseFrame(m_buffer.data() + pos, m_buffer.size() - pos, m_telemetry);
         if (parsed.result == Result::NeedMore) break;
         if (parsed.result == Result::NotAFrame) {
@@ -452,11 +570,16 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
             continue;
         }
 
+        const std::uint8_t* framePtr = m_buffer.data() + pos;
         pos += parsed.consumed;
         ++found;
         ++m_validFrames;
         recordProtocol(parsed.protocol);
+        if (parsed.binaryFrame && m_onFrame) {
+            m_onFrame(parsed.protocol, framePtr, parsed.consumed);
+        }
         if (parsed.fix && m_onFix) m_onFix(*parsed.fix);
+        if (parsed.averaging && m_onAveraging) m_onAveraging(*parsed.averaging);
     }
 
     m_buffer.erase(m_buffer.begin(), m_buffer.begin() + static_cast<std::ptrdiff_t>(pos));
@@ -475,3 +598,167 @@ void GnssStreamParser::reset() {
     m_primaryProtocol = GnssProtocol::None;
     m_telemetry = GnssFix{};
 }
+
+namespace GnssCmd {
+
+namespace {
+
+//================================================================================
+void putU32(std::vector<std::uint8_t>& buf, std::size_t offset, std::uint32_t value) {
+    buf[offset] = static_cast<std::uint8_t>(value & 0xFF);
+    buf[offset + 1] = static_cast<std::uint8_t>((value >> 8) & 0xFF);
+    buf[offset + 2] = static_cast<std::uint8_t>((value >> 16) & 0xFF);
+    buf[offset + 3] = static_cast<std::uint8_t>((value >> 24) & 0xFF);
+}
+
+}  // namespace
+
+//================================================================================
+std::vector<std::uint8_t> ubxFrame(std::uint8_t msgClass, std::uint8_t msgId,
+                                   const std::vector<std::uint8_t>& payload) {
+    std::vector<std::uint8_t> frame;
+    frame.reserve(payload.size() + 8);
+    frame.push_back(0xB5);
+    frame.push_back(0x62);
+    frame.push_back(msgClass);
+    frame.push_back(msgId);
+    frame.push_back(static_cast<std::uint8_t>(payload.size() & 0xFF));
+    frame.push_back(static_cast<std::uint8_t>((payload.size() >> 8) & 0xFF));
+    frame.insert(frame.end(), payload.begin(), payload.end());
+
+    std::uint8_t ckA = 0;
+    std::uint8_t ckB = 0;
+    for (std::size_t i = 2; i < frame.size(); ++i) {
+        ckA = static_cast<std::uint8_t>(ckA + frame[i]);
+        ckB = static_cast<std::uint8_t>(ckB + ckA);
+    }
+    frame.push_back(ckA);
+    frame.push_back(ckB);
+    return frame;
+}
+
+//================================================================================
+std::vector<std::uint8_t> ubxCfgMsg(std::uint8_t msgClass, std::uint8_t msgId, std::uint8_t rate) {
+    // 8-byte UBX-CFG-MSG: [msgClass, msgId, I2C, UART1, UART2, USB, SPI, reserved]
+    return ubxFrame(0x06, 0x01, {msgClass, msgId, 0, rate, rate, rate, 0, 0});
+}
+
+//================================================================================
+std::vector<std::uint8_t> ubxCfgTmode3SurveyIn(std::uint32_t minDurationSec, double accLimitMeters) {
+    std::vector<std::uint8_t> payload(40, 0);
+    payload[0] = 0;  // version
+    payload[2] = 1;  // mode = Survey-In
+    putU32(payload, 24, minDurationSec);
+    const double clampedAcc = std::max(0.0, accLimitMeters);
+    putU32(payload, 28, static_cast<std::uint32_t>(std::llround(clampedAcc * 10000.0)));  // 0.1 mm units
+    return ubxFrame(0x06, 0x71, payload);
+}
+
+//================================================================================
+std::vector<std::uint8_t> ubxCfgTmode3Disable() {
+    std::vector<std::uint8_t> payload(40, 0);
+    return ubxFrame(0x06, 0x71, payload);  // mode = 0 (Disabled)
+}
+
+//================================================================================
+std::vector<std::uint8_t> asciiCommand(const std::string& text) {
+    return std::vector<std::uint8_t>(text.begin(), text.end());
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> novatelPosAveStart(double durationSeconds, double maxHStdMeters) {
+    const double hours = std::clamp(durationSeconds / 3600.0, 0.01, 100.0);
+    const double hstd = std::clamp(maxHStdMeters, 0.0, 100.0);
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4) << "POSAVE ON " << hours << " " << hstd << "\r\n";
+    return {
+        asciiCommand(oss.str()),
+        asciiCommand("LOG AVEPOSA ONCHANGED\r\n"),
+    };
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> novatelPosAveStop(bool keepStatic) {
+    std::vector<std::vector<std::uint8_t>> cmds;
+    cmds.push_back(asciiCommand("UNLOG AVEPOSA\r\n"));
+    cmds.push_back(asciiCommand("POSAVE OFF\r\n"));
+    if (!keepStatic) {
+        cmds.push_back(asciiCommand("FIX NONE\r\n"));
+    }
+    return cmds;
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> ppkStartCommands(GnssProtocol protocol,
+                                                        const std::string& septentrioPort) {
+    switch (protocol) {
+        case GnssProtocol::Ubx:
+            return {
+                ubxCfgMsg(0x02, 0x15, 1),  // UBX-RXM-RAWX @ 1 Hz
+                ubxCfgMsg(0x02, 0x13, 1),  // UBX-RXM-SFRBX @ 1 Hz
+            };
+        case GnssProtocol::NovatelBinary:
+            return {
+                asciiCommand("LOG RANGECMPB ONTIME 1\r\n"),
+                asciiCommand("LOG RAWEPHEMB ONNEW\r\n"),
+                asciiCommand("LOG GLOEPHEMERISB ONNEW\r\n"),
+                asciiCommand("LOG GALFNAVEPHEMERISB ONNEW\r\n"),
+                asciiCommand("LOG GALINAVEPHEMERISB ONNEW\r\n"),
+                asciiCommand("LOG BDSEPHEMERISB ONNEW\r\n"),
+                asciiCommand("LOG IONUTCB ONCHANGED\r\n"),
+            };
+        case GnssProtocol::Sbf: {
+            const std::string port = septentrioPort.empty() ? "USB1" : septentrioPort;
+            return {
+                asciiCommand("SSSSSSSSSS\r"),
+                asciiCommand("setDataInOut," + port + ",,+SBF\r"),
+                asciiCommand("setSBFOutput,Stream10," + port + ",rinex,sec1\r"),
+                asciiCommand("exeSBFOnce," + port + ",GPS+GLO+GAL+BDS\r"),
+            };
+        }
+        default:
+            return {};
+    }
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> ppkStopCommands(GnssProtocol protocol,
+                                                       const std::string& septentrioPort) {
+    switch (protocol) {
+        case GnssProtocol::Ubx:
+            return {
+                ubxCfgMsg(0x02, 0x15, 0),
+                ubxCfgMsg(0x02, 0x13, 0),
+            };
+        case GnssProtocol::NovatelBinary:
+            return {
+                asciiCommand("UNLOG RANGECMPB\r\n"),
+                asciiCommand("UNLOG RAWEPHEMB\r\n"),
+                asciiCommand("UNLOG GLOEPHEMERISB\r\n"),
+                asciiCommand("UNLOG GALFNAVEPHEMERISB\r\n"),
+                asciiCommand("UNLOG GALINAVEPHEMERISB\r\n"),
+                asciiCommand("UNLOG BDSEPHEMERISB\r\n"),
+                asciiCommand("UNLOG IONUTCB\r\n"),
+            };
+        case GnssProtocol::Sbf: {
+            const std::string port = septentrioPort.empty() ? "USB1" : septentrioPort;
+            return {
+                asciiCommand("setSBFOutput,Stream10," + port + ",none\r"),
+            };
+        }
+        default:
+            return {};
+    }
+}
+
+//================================================================================
+std::string ppkFileExtension(GnssProtocol protocol) {
+    switch (protocol) {
+        case GnssProtocol::Ubx: return "ubx";
+        case GnssProtocol::NovatelBinary: return "gps";
+        case GnssProtocol::Sbf: return "sbf";
+        default: return "bin";
+    }
+}
+
+}  // namespace GnssCmd

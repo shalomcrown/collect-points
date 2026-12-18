@@ -75,7 +75,7 @@ TEST(ProximityLimitTest, CapsAtHundredMeters) {
 }
 
 //================================================================================
-TEST(MakePointRecordTest, MapMethodKeepsMapCoordinatesAndGpsFields) {
+TEST(MakePointRecordTest, MapMethodLeavesGpsFieldsEmpty) {
     const QDateTime now(QDate(2026, 12, 18), QTime(9, 30, 15), Qt::UTC);
     const PointRecord record = makePointRecord(
             QStringLiteral("  PT-001  "), PointMethod::MapCoordinates, 32.0853, 34.7818,
@@ -86,17 +86,21 @@ TEST(MakePointRecordTest, MapMethodKeepsMapCoordinatesAndGpsFields) {
     EXPECT_DOUBLE_EQ(record.lat, 32.0853);
     EXPECT_DOUBLE_EQ(record.lon, 34.7818);
     EXPECT_FALSE(record.alt.has_value());
-    ASSERT_TRUE(record.gpsLat.has_value());
-    EXPECT_DOUBLE_EQ(*record.gpsLat, 32.0854);
-    EXPECT_NEAR(*record.distanceM, 11.1, 0.1);
-    EXPECT_DOUBLE_EQ(*record.hAccM, 1.2);
-    EXPECT_EQ(record.gpsType, QStringLiteral("u-blox (UBX)"));
-    EXPECT_EQ(*record.satsUsed, 9);
-    EXPECT_EQ(*record.satsInView, 14);
+    EXPECT_FALSE(record.gpsLat.has_value());
+    EXPECT_FALSE(record.gpsLon.has_value());
+    EXPECT_FALSE(record.gpsAlt.has_value());
+    EXPECT_FALSE(record.distanceM.has_value());
+    EXPECT_FALSE(record.hAccM.has_value());
+    EXPECT_FALSE(record.vAccM.has_value());
+    EXPECT_TRUE(record.gpsType.isEmpty());
+    EXPECT_FALSE(record.satsUsed.has_value());
+    EXPECT_FALSE(record.satsInView.has_value());
+    EXPECT_FALSE(record.hdop.has_value());
+    EXPECT_FALSE(record.pdop.has_value());
 }
 
 //================================================================================
-TEST(MakePointRecordTest, GpsMethodUsesGpsCoordinatesAndAltitude) {
+TEST(MakePointRecordTest, GpsMethodUsesGpsCoordinatesAndGpsFields) {
     const QDateTime now(QDate(2026, 12, 18), QTime(9, 30, 15), Qt::UTC);
     const PointRecord record = makePointRecord(
             QStringLiteral("PT-002"), PointMethod::GpsCoordinates, 32.0853, 34.7818,
@@ -107,6 +111,15 @@ TEST(MakePointRecordTest, GpsMethodUsesGpsCoordinatesAndAltitude) {
     EXPECT_DOUBLE_EQ(record.lon, 34.7810);
     ASSERT_TRUE(record.alt.has_value());
     EXPECT_DOUBLE_EQ(*record.alt, 12.5);
+    ASSERT_TRUE(record.gpsLat.has_value());
+    EXPECT_DOUBLE_EQ(*record.gpsLat, 32.0850);
+    ASSERT_TRUE(record.hAccM.has_value());
+    EXPECT_DOUBLE_EQ(*record.hAccM, 1.2);
+    EXPECT_EQ(record.gpsType, QStringLiteral("u-blox (UBX)"));
+    ASSERT_TRUE(record.satsUsed.has_value());
+    EXPECT_EQ(*record.satsUsed, 9);
+    ASSERT_TRUE(record.satsInView.has_value());
+    EXPECT_EQ(*record.satsInView, 14);
 }
 
 //================================================================================

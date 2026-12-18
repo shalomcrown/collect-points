@@ -73,4 +73,53 @@ double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
     return 2.0 * kEarthRadiusMeters * std::atan2(std::sqrt(a), std::sqrt(1.0 - a));
 }
 
+//================================================================================
+EcefCoord geodeticToEcef(double latDeg, double lonDeg, double altMeters) {
+    constexpr double kA = 6378137.0;
+    constexpr double kF = 1.0 / 298.257223563;
+    constexpr double kE2 = kF * (2.0 - kF);
+
+    const double lat = latDeg * std::numbers::pi / 180.0;
+    const double lon = lonDeg * std::numbers::pi / 180.0;
+    const double sinLat = std::sin(lat);
+    const double cosLat = std::cos(lat);
+    const double sinLon = std::sin(lon);
+    const double cosLon = std::cos(lon);
+    const double n = kA / std::sqrt(1.0 - kE2 * sinLat * sinLat);
+
+    return EcefCoord{
+            (n + altMeters) * cosLat * cosLon,
+            (n + altMeters) * cosLat * sinLon,
+            (n * (1.0 - kE2) + altMeters) * sinLat};
+}
+
+//================================================================================
+GeoCoord ecefToGeodetic(double x, double y, double z) {
+    constexpr double kA = 6378137.0;
+    constexpr double kF = 1.0 / 298.257223563;
+    constexpr double kE2 = kF * (2.0 - kF);
+
+    const double p = std::hypot(x, y);
+    if (p < 1e-12 && std::abs(z) < 1e-12) {
+        return GeoCoord{};
+    }
+    const double lon = std::atan2(y, x);
+    double lat = std::atan2(z, p * (1.0 - kE2));
+    double alt = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        const double sinLat = std::sin(lat);
+        const double n = kA / std::sqrt(1.0 - kE2 * sinLat * sinLat);
+        alt = (std::abs(std::cos(lat)) > 1e-10)
+                ? (p / std::cos(lat) - n)
+                : (std::abs(z) - n * (1.0 - kE2));
+        const double nextLat = std::atan2(z, p * (1.0 - kE2 * n / (n + alt)));
+        if (std::abs(nextLat - lat) < 1e-13) {
+            lat = nextLat;
+            break;
+        }
+        lat = nextLat;
+    }
+    return GeoCoord{lat * 180.0 / std::numbers::pi, lon * 180.0 / std::numbers::pi, alt, true};
+}
+
 }  // namespace Geo

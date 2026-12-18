@@ -18,6 +18,13 @@ struct GeoBBox {
     double maxLat = 0.0;
 };
 
+//================================================================================
+struct EcefCoord {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
 namespace Geo {
 
 constexpr double kTileSize = 256.0;
@@ -39,5 +46,9 @@ double metersPerPixel(double lat, double zoom);
 
 // Great-circle distance on a spherical Earth (Haversine).
 double distanceMeters(double lat1, double lon1, double lat2, double lon2);
+
+// WGS84 ellipsoid geodetic <-> ECEF conversions (meters).
+EcefCoord geodeticToEcef(double latDeg, double lonDeg, double altMeters);
+GeoCoord ecefToGeodetic(double x, double y, double z);
 
 }  // namespace Geo

@@ -105,6 +105,8 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     written.satsInView = 12;
     written.hdop = 1.1;
     written.pdop = 1.9;
+    written.avgHStdM = 0.042;
+    written.avgVStdM = 0.089;
     ASSERT_TRUE(db.insert(written).has_value());
 
     PointRecord unknown = sampleRecord(QStringLiteral("PT-NONE"), QStringLiteral("2026-12-18T08:00:00Z"));
@@ -125,6 +127,10 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     EXPECT_EQ(*back.satsInView, 12);
     EXPECT_DOUBLE_EQ(*back.hdop, 1.1);
     EXPECT_DOUBLE_EQ(*back.pdop, 1.9);
+    ASSERT_TRUE(back.avgHStdM.has_value());
+    EXPECT_DOUBLE_EQ(*back.avgHStdM, 0.042);
+    ASSERT_TRUE(back.avgVStdM.has_value());
+    EXPECT_DOUBLE_EQ(*back.avgVStdM, 0.089);
 
     const PointRecord& none = records[1];
     EXPECT_FALSE(none.alt.has_value());
@@ -132,6 +138,8 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     EXPECT_FALSE(none.hAccM.has_value());
     EXPECT_FALSE(none.satsUsed.has_value());
     EXPECT_FALSE(none.hdop.has_value());
+    EXPECT_FALSE(none.avgHStdM.has_value());
+    EXPECT_FALSE(none.avgVStdM.has_value());
     EXPECT_EQ(none.method, PointMethod::MapCoordinates);
 }
 
@@ -207,6 +215,35 @@ TEST(PointDatabaseTest, ProjectsAndFiltering) {
 }
 
 //================================================================================
+TEST(PointDatabaseTest, RemoveProjectDeletesOnlyThatProjectsPoints) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+
+    PointRecord a1 = sampleRecord(QStringLiteral("A1"), QStringLiteral("2026-12-18T09:00:00Z"));
+    a1.project = QStringLiteral("Alpha");
+    PointRecord a2 = sampleRecord(QStringLiteral("A2"), QStringLiteral("2026-12-18T10:00:00Z"));
+    a2.project = QStringLiteral("Alpha");
+    PointRecord b1 = sampleRecord(QStringLiteral("B1"), QStringLiteral("2026-12-18T11:00:00Z"));
+    b1.project = QStringLiteral("Beta");
+    PointRecord none = sampleRecord(QStringLiteral("N1"), QStringLiteral("2026-12-18T12:00:00Z"));
+
+    ASSERT_TRUE(db.insert(a1).has_value());
+    ASSERT_TRUE(db.insert(a2).has_value());
+    ASSERT_TRUE(db.insert(b1).has_value());
+    ASSERT_TRUE(db.insert(none).has_value());
+
+    EXPECT_EQ(db.removeProject(QString()), 0);
+    EXPECT_EQ(db.count(), 4);
+
+    EXPECT_EQ(db.removeProject(QStringLiteral("Alpha")), 2);
+    EXPECT_EQ(db.count(), 2);
+    EXPECT_EQ(db.count(QStringLiteral("Alpha")), 0);
+    EXPECT_EQ(db.projects(), QStringList{QStringLiteral("Beta")});
+}
+
+//================================================================================
 TEST(PointDatabaseTest, MigratesV1DatabaseToAddProjectColumn) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -243,6 +280,8 @@ TEST(PointDatabaseTest, MigratesV1DatabaseToAddProjectColumn) {
     ASSERT_EQ(rows.size(), 1);
     EXPECT_EQ(rows[0].name, QStringLiteral("OLD-1"));
     EXPECT_TRUE(rows[0].project.isEmpty());
+    EXPECT_FALSE(rows[0].avgHStdM.has_value());
+    EXPECT_FALSE(rows[0].avgVStdM.has_value());
     ASSERT_TRUE(rows[0].alt.has_value());
     EXPECT_DOUBLE_EQ(*rows[0].alt, 42.5);
 }
@@ -266,7 +305,7 @@ TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
     const QStringList lines = csvLines(PointDatabase::toCsv({record}));
     ASSERT_EQ(lines.size(), 2);
     const QStringList cells = lines[1].split(QLatin1Char(','));
-    ASSERT_EQ(cells.size(), 19);
+    ASSERT_EQ(cells.size(), 22);
     EXPECT_EQ(cells[0], QStringLiteral("7"));
     EXPECT_EQ(cells[1], QStringLiteral("Site A"));
     EXPECT_EQ(cells[2], QStringLiteral("PT-001"));
@@ -276,6 +315,9 @@ TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
     EXPECT_EQ(cells[7], QStringLiteral("45.25"));   // alt
     EXPECT_EQ(cells[12], QStringLiteral("1.50"));   // h acc
     EXPECT_EQ(cells[15], QStringLiteral(""));       // sats used unknown
+    EXPECT_EQ(cells[19], QStringLiteral(""));       // avg_h_std_m blank when not averaging
+    EXPECT_EQ(cells[20], QStringLiteral(""));       // avg_v_std_m blank when not averaging
+    EXPECT_EQ(cells[21], QStringLiteral(""));       // ppk_file empty
 }
 
 //================================================================================

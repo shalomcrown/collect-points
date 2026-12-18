@@ -1,6 +1,9 @@
 #pragma once
 
+#include "MapPoint.h"
+
 #include <QDialog>
+#include <QList>
 #include <QString>
 
 class PointDatabase;
@@ -19,11 +22,14 @@ public:
 private:
     void reload();
     void deleteSelected();
+    void openPpkForSelected();
     void exportCsv();
 
     PointDatabase& m_database;
     QString m_projectFilter;
+    QList<PointRecord> m_records;
     QTableWidget* m_table = nullptr;
     QPushButton* m_deleteButton = nullptr;
+    QPushButton* m_ppkButton = nullptr;
     QPushButton* m_exportButton = nullptr;
 };

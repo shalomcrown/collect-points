@@ -1,0 +1,240 @@
+#include "GeoCoord.h"
+#include "GnssProtocol.h"
+#include "LocalPointAverager.h"
+#include "PointDatabase.h"
+#include "RinexConverter.h"
+
+#include <QFile>
+#include <QTemporaryDir>
+
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+//================================================================================
+std::uint32_t novatelCrc32ForTest(const std::string& s) {
+    std::uint32_t crc = 0;
+    for (const char ch : s) {
+        std::uint32_t c = (crc ^ static_cast<std::uint8_t>(ch)) & 0xFFu;
+        for (int b = 0; b < 8; ++b) {
+            c = (c & 1u) ? ((c >> 1) ^ 0xEDB88320u) : (c >> 1);
+        }
+        crc = ((crc >> 8) & 0x00FFFFFFu) ^ c;
+    }
+    return crc;
+}
+
+//================================================================================
+void putI32(std::vector<std::uint8_t>& buf, std::size_t off, std::int32_t v) {
+    buf[off] = static_cast<std::uint8_t>(v & 0xFF);
+    buf[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
+    buf[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFF);
+    buf[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFF);
+}
+
+//================================================================================
+void putU32(std::vector<std::uint8_t>& buf, std::size_t off, std::uint32_t v) {
+    putI32(buf, off, static_cast<std::int32_t>(v));
+}
+
+}  // namespace
+
+//================================================================================
+TEST(GeoEcefTest, RoundTripsGeodeticCoordinates) {
+    const double lat = 32.0853123;
+    const double lon = 34.7818456;
+    const double alt = 54.32;
+    const EcefCoord ecef = Geo::geodeticToEcef(lat, lon, alt);
+    const GeoCoord back = Geo::ecefToGeodetic(ecef.x, ecef.y, ecef.z);
+    ASSERT_TRUE(back.valid);
+    EXPECT_NEAR(back.lat, lat, 1e-8);
+    EXPECT_NEAR(back.lon, lon, 1e-8);
+    EXPECT_NEAR(back.alt, alt, 1e-4);
+}
+
+//================================================================================
+TEST(LocalPointAveragerTest, AveragesFixesAndStopsEarlyWhenHorizontalSdIsBelowLimit) {
+    LocalAveragerConfig cfg;
+    cfg.maxDurationSeconds = 300.0;
+    cfg.minDeviationMeters = 0.05;
+    cfg.stabilityWindowSeconds = 60.0;
+
+    LocalPointAverager avg(cfg);
+    for (int t = 0; t <= 65; ++t) {
+        // Tiny alternating 1 cm offset around a fixed point.
+        const double offsetDeg = (t % 2 == 0 ? 1e-7 : -1e-7);
+        avg.addFix(32.0853 + offsetDeg, 34.7818, 25.0, static_cast<double>(t));
+    }
+
+    const GeoCoord mean = avg.meanGeodetic();
+    ASSERT_TRUE(mean.valid);
+    EXPECT_NEAR(mean.lat, 32.0853, 1e-6);
+    EXPECT_NEAR(mean.lon, 34.7818, 1e-6);
+    EXPECT_NEAR(mean.alt, 25.0, 1e-3);
+
+    EXPECT_TRUE(avg.hasStabilityWindow());
+    const auto hStd = avg.horizontalStdM();
+    ASSERT_TRUE(hStd.has_value());
+    EXPECT_LT(*hStd, 0.05);
+    EXPECT_TRUE(avg.isComplete(65.0));
+}
+
+//================================================================================
+TEST(LocalPointAveragerTest, DoesNotStopEarlyBeforeStabilityWindowElapses) {
+    LocalAveragerConfig cfg;
+    cfg.maxDurationSeconds = 120.0;
+    cfg.minDeviationMeters = 0.5;
+    cfg.stabilityWindowSeconds = 60.0;
+
+    LocalPointAverager avg(cfg);
+    for (int t = 0; t <= 30; ++t) {
+        avg.addFix(32.0853, 34.7818, 10.0, static_cast<double>(t));
+    }
+    EXPECT_FALSE(avg.hasStabilityWindow());
+    EXPECT_FALSE(avg.isComplete(30.0));
+    EXPECT_TRUE(avg.isComplete(120.0));
+}
+
+//================================================================================
+TEST(LocalPointAveragerTest, DoesNotStopEarlyWhenHorizontalSdExceedsLimit) {
+    LocalAveragerConfig cfg;
+    cfg.maxDurationSeconds = 300.0;
+    cfg.minDeviationMeters = 0.05;
+    cfg.stabilityWindowSeconds = 60.0;
+
+    LocalPointAverager avg(cfg);
+    for (int t = 0; t <= 65; ++t) {
+        // ~1.1 m alternating offset => horizontal SD ~1.1 m > 0.05 m.
+        const double offsetDeg = (t % 2 == 0 ? 1e-5 : -1e-5);
+        avg.addFix(32.0853 + offsetDeg, 34.7818, 25.0, static_cast<double>(t));
+    }
+    EXPECT_TRUE(avg.hasStabilityWindow());
+    ASSERT_TRUE(avg.horizontalStdM().has_value());
+    EXPECT_GT(*avg.horizontalStdM(), 0.05);
+    EXPECT_FALSE(avg.isComplete(65.0));
+}
+
+//================================================================================
+TEST(GnssAveragingTest, ParsesUbxNavSvinWithHighPrecisionEcef) {
+    const EcefCoord ecef = Geo::geodeticToEcef(32.0853, 34.7818, 40.0);
+    std::vector<std::uint8_t> payload(40, 0);
+    putU32(payload, 8, 90);  // dur = 90 s
+    putI32(payload, 12, static_cast<std::int32_t>(std::llround(ecef.x * 100.0)));
+    putI32(payload, 16, static_cast<std::int32_t>(std::llround(ecef.y * 100.0)));
+    putI32(payload, 20, static_cast<std::int32_t>(std::llround(ecef.z * 100.0)));
+    putU32(payload, 28, 350);  // meanAcc = 0.035 m (350 * 0.1 mm)
+    putU32(payload, 32, 88);   // obs
+    payload[36] = 1;           // valid
+    payload[37] = 0;           // active = 0 (done)
+
+    const auto frame = GnssCmd::ubxFrame(0x01, 0x3B, payload);
+
+    GnssAveragingStatus got;
+    bool called = false;
+    std::size_t rawBytes = 0;
+    GnssStreamParser parser;
+    parser.setAveragingHandler([&](const GnssAveragingStatus& s) {
+        got = s;
+        called = true;
+    });
+    parser.setFrameHandler([&](GnssProtocol p, const std::uint8_t*, std::size_t n) {
+        EXPECT_EQ(p, GnssProtocol::Ubx);
+        rawBytes += n;
+    });
+
+    EXPECT_EQ(parser.feed(frame.data(), frame.size()), 1);
+    ASSERT_TRUE(called);
+    EXPECT_TRUE(got.complete);
+    EXPECT_FALSE(got.active);
+    EXPECT_EQ(got.elapsedSeconds, 90);
+    EXPECT_EQ(got.observations, 88);
+    EXPECT_NEAR(got.accuracy3dM, 0.035, 1e-6);
+    ASSERT_TRUE(got.hasPosition);
+    EXPECT_NEAR(got.lat, 32.0853, 1e-5);
+    EXPECT_NEAR(got.lon, 34.7818, 1e-5);
+    EXPECT_NEAR(got.alt, 40.0, 0.05);
+    EXPECT_EQ(rawBytes, frame.size());
+}
+
+//================================================================================
+TEST(GnssAveragingTest, ParsesNovatelAveposaAndValidatesCrc) {
+    const std::string body =
+            "AVEPOSA,USB1,0,72.5,FINESTEERING,2210,147873.000,02100020,e3b4,16809;"
+            "32.0853100,34.7818200,45.5000,0.0300,0.0400,0.0800,COMPLETE,120,120";
+    std::ostringstream oss;
+    oss << '#' << body << '*' << std::hex << std::setw(8) << std::setfill('0') << novatelCrc32ForTest(body) << "\r\n";
+    const std::string line = oss.str();
+
+    GnssAveragingStatus got;
+    bool called = false;
+    GnssStreamParser parser;
+    parser.setAveragingHandler([&](const GnssAveragingStatus& s) {
+        got = s;
+        called = true;
+    });
+
+    EXPECT_EQ(parser.feed(reinterpret_cast<const std::uint8_t*>(line.data()), line.size()), 1);
+    ASSERT_TRUE(called);
+    EXPECT_TRUE(got.complete);
+    EXPECT_FALSE(got.active);
+    EXPECT_EQ(got.elapsedSeconds, 120);
+    EXPECT_NEAR(got.lat, 32.08531, 1e-7);
+    EXPECT_NEAR(got.lon, 34.78182, 1e-7);
+    EXPECT_NEAR(got.alt, 45.5, 1e-4);
+    EXPECT_NEAR(got.hStdM, 0.05, 1e-6);
+    EXPECT_NEAR(got.vStdM, 0.08, 1e-6);
+}
+
+//================================================================================
+TEST(GnssAveragingTest, DetectsSeptentrioCliPrompt) {
+    std::string detected;
+    GnssStreamParser parser;
+    parser.setPromptHandler([&](const std::string& p) { detected = p; });
+    const std::string resp = "\r\nUSB2> ";
+    parser.feed(reinterpret_cast<const std::uint8_t*>(resp.data()), resp.size());
+    EXPECT_EQ(detected, "USB2");
+}
+
+//================================================================================
+TEST(GnssCmdTest, BuildsValidUbxAndPpkCommands) {
+    const auto svin = GnssCmd::ubxCfgTmode3SurveyIn(180, 0.25);
+    ASSERT_EQ(svin.size(), 48u);
+    EXPECT_EQ(svin[0], 0xB5);
+    EXPECT_EQ(svin[1], 0x62);
+    EXPECT_EQ(svin[2], 0x06);
+    EXPECT_EQ(svin[3], 0x71);
+
+    // Feed our own generated UBX frame through GnssStreamParser to prove checksum validity.
+    GnssStreamParser parser;
+    EXPECT_EQ(parser.feed(svin.data(), svin.size()), 1);
+
+    EXPECT_EQ(GnssCmd::ppkFileExtension(GnssProtocol::Ubx), "ubx");
+    EXPECT_EQ(GnssCmd::ppkFileExtension(GnssProtocol::NovatelBinary), "gps");
+    EXPECT_EQ(GnssCmd::ppkFileExtension(GnssProtocol::Sbf), "sbf");
+
+    EXPECT_EQ(GnssCmd::ppkStartCommands(GnssProtocol::Ubx).size(), 2u);
+    EXPECT_EQ(GnssCmd::ppkStartCommands(GnssProtocol::NovatelBinary).size(), 7u);
+    EXPECT_EQ(GnssCmd::ppkStartCommands(GnssProtocol::Sbf, "USB1").size(), 4u);
+}
+
+//================================================================================
+TEST(RinexConverterTest, InfersProtocolAndRejectsMissingFile) {
+    EXPECT_EQ(RinexConverter::inferProtocolFromFile(QStringLiteral("/tmp/test.ubx")), GnssProtocol::Ubx);
+    EXPECT_EQ(RinexConverter::inferProtocolFromFile(QStringLiteral("/tmp/test.gps")), GnssProtocol::NovatelBinary);
+    EXPECT_EQ(RinexConverter::inferProtocolFromFile(QStringLiteral("/tmp/test.sbf")), GnssProtocol::Sbf);
+
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const RinexResult res = RinexConverter::convertToRinex(
+            dir.filePath(QStringLiteral("missing.ubx")), GnssProtocol::Ubx, QStringLiteral("PT-001"),
+            std::nullopt, dir.path());
+    EXPECT_FALSE(res.ok);
+    EXPECT_FALSE(res.error.isEmpty());
+}

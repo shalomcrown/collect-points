@@ -5,6 +5,7 @@
 #include "GpsConfig.h"
 #include "LocalGpsService.h"
 #include "MapPoint.h"
+#include "PointCollectionJob.h"
 #include "PointDatabase.h"
 #include "SerialGpsReader.h"
 #include "TileSource.h"
@@ -15,6 +16,8 @@
 class MapWidget;
 class QAction;
 class QActionGroup;
+class QFrame;
+class QLabel;
 class QMenu;
 class QPushButton;
 
@@ -48,6 +51,10 @@ private:
     void showAboutDialog();
     void addMapPointAtCenter();
     void openMapPointDialog(double lat, double lon);
+    void startBackgroundCollection(const CollectionOptions& options);
+    void onCollectionProgress(const CollectionProgress& progress);
+    void onCollectionCompleted(const PointRecord& record, GnssProtocol ppkProtocol);
+    void onCollectionCancelled();
     void openSavedPoints();
     void openProjectDialog();
     void setActiveProject(const QString& project);
@@ -76,4 +83,10 @@ private:
     QPushButton* m_zoomOutBtn = nullptr;
     QPushButton* m_gpsBtn = nullptr;
     QPushButton* m_mapPointBtn = nullptr;
+
+    QFrame* m_collectionBanner = nullptr;
+    QLabel* m_collectionLabel = nullptr;
+    QPushButton* m_collectionFinishBtn = nullptr;
+    QPushButton* m_collectionCancelBtn = nullptr;
+    PointCollectionJob* m_collectionJob = nullptr;
 };

@@ -122,6 +122,19 @@ SerialGpsReader::SerialGpsReader(QObject* parent)
       m_parser([this](const GnssFix& fix) {
           emit positionUpdated(fix.lat, fix.lon, fix.altitudeMsl, fix.horizontalAccuracyMeters);
       }) {
+    m_parser.setAveragingHandler([this](const GnssAveragingStatus& status) {
+        emit averagingStatusUpdated(status);
+    });
+    m_parser.setFrameHandler([this](GnssProtocol proto, const std::uint8_t* data, std::size_t size) {
+        emit rawFrameReceived(proto, QByteArray(reinterpret_cast<const char*>(data), static_cast<int>(size)));
+    });
+    m_parser.setPromptHandler([this](const std::string& port) {
+        const QString qport = QString::fromStdString(port);
+        if (m_septentrioPort != qport) {
+            m_septentrioPort = qport;
+            emit septentrioPortDetected(qport);
+        }
+    });
     m_dwellTimer->setSingleShot(true);
     m_dwellTimer->setInterval(kDwellMs);
     connect(m_dwellTimer, &QTimer::timeout, this, &SerialGpsReader::onDwellExpired);
