@@ -41,6 +41,7 @@ private:
     void setAllChecked(bool checked);
     void onSourceModeChanged();
     void onProviderChanged();
+    void pickCorsStationOnMap();
     void browseBaseObs();
     void browseBaseNav();
     void startProcessing();

@@ -1,8 +1,11 @@
 #include "CorsDownloader.h"
+#include "HatanakaDecoder.h"
 #include "PointDatabase.h"
 #include "PpkProcessor.h"
 
 #include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTimeZone>
 
@@ -62,19 +65,82 @@ TEST(CorsDownloaderTest, BuildsHourlyObsAndDailyNavUrls) {
     const QDateTime t0(QDate(2026, 6, 15), QTime(10, 45, 0), QTimeZone::utc());
     const QDateTime t1(QDate(2026, 6, 15), QTime(11, 15, 0), QTimeZone::utc());
 
+    // NOAA: one daily 30 s RINEX 2 file per UTC date (verified layout: rinex/YYYY/DDD/ssss/ssssDDD0.YYo.gz).
     const QList<QUrl> noaaObs = CorsDownloader::buildObsUrls(QStringLiteral("noaa"), QStringLiteral("ZNY1"), t0, t1);
-    ASSERT_EQ(noaaObs.size(), 2);
-    EXPECT_TRUE(noaaObs[0].toString().contains(QStringLiteral("/2026/166/zny1/zny1166k.26o.gz")));
-    EXPECT_TRUE(noaaObs[1].toString().contains(QStringLiteral("/2026/166/zny1/zny1166l.26o.gz")));
+    ASSERT_EQ(noaaObs.size(), 1);
+    EXPECT_EQ(noaaObs[0].toString(),
+              QStringLiteral("https://noaa-cors-pds.s3.amazonaws.com/rinex/2026/166/zny1/zny11660.26o.gz"));
 
-    const QList<QUrl> noaaNav = CorsDownloader::buildNavUrls(QStringLiteral("noaa"), t0, t1);
-    ASSERT_EQ(noaaNav.size(), 1);
-    EXPECT_TRUE(noaaNav[0].toString().contains(QStringLiteral("/2026/166/brdc1660.26n.gz")));
+    // IGS merged daily broadcast nav (verified layout), used for every provider.
+    const QList<QUrl> nav = CorsDownloader::buildNavUrls(QStringLiteral("noaa"), t0, t1);
+    ASSERT_EQ(nav.size(), 1);
+    EXPECT_EQ(nav[0].toString(),
+              QStringLiteral("https://igs.bkg.bund.de/root_ftp/IGS/BRDC/2026/166/BRDC00IGS_R_20261660000_01D_MN.rnx.gz"));
+}
 
-    const QList<QUrl> esObs =
-            CorsDownloader::buildObsUrls(QStringLiteral("earthscope"), QStringLiteral("P222"), t0, t1);
-    ASSERT_EQ(esObs.size(), 1);
-    EXPECT_TRUE(esObs[0].toString().contains(QStringLiteral("data.unavco.org/archive/gnss/rinex/obs/2026/166/p2221660.26o.gz")));
+//================================================================================
+TEST(CorsDownloaderTest, BkgBuildsDailyHatanakaRinex2Url) {
+    const QDateTime t0(QDate(2026, 6, 15), QTime(10, 45, 0), QTimeZone::utc());
+    const QList<QUrl> bkg = CorsDownloader::buildObsUrls(QStringLiteral("bkg"), QStringLiteral("ZIMM"), t0, t0);
+    ASSERT_EQ(bkg.size(), 1);
+    EXPECT_EQ(bkg[0].toString(),
+              QStringLiteral("https://igs.bkg.bund.de/root_ftp/IGS/obs/2026/166/zimm1660.26d.gz"));
+}
+
+//================================================================================
+TEST(CorsDownloaderTest, EarthScopeAndGaReturnNoObsUrls) {
+    const QDateTime t0(QDate(2026, 6, 15), QTime(10, 45, 0), QTimeZone::utc());
+    EXPECT_TRUE(CorsDownloader::buildObsUrls(QStringLiteral("earthscope"), QStringLiteral("P222"), t0, t0).isEmpty());
+    EXPECT_TRUE(CorsDownloader::buildObsUrls(QStringLiteral("ga"), QStringLiteral("SYDN"), t0, t0).isEmpty());
+}
+
+//================================================================================
+TEST(HatanakaDecoderTest, RecognizesCompressedNamesAndRestoresRinexNames) {
+    EXPECT_TRUE(HatanakaDecoder::isCompressedObsFile(QStringLiteral("/tmp/zimm3500.25d")));
+    EXPECT_TRUE(HatanakaDecoder::isCompressedObsFile(QStringLiteral("/tmp/ZIMM00CHE_R_20253500000_01D_30S_GO.crx")));
+    EXPECT_FALSE(HatanakaDecoder::isCompressedObsFile(QStringLiteral("/tmp/zimm3500.25o")));
+    EXPECT_FALSE(HatanakaDecoder::isCompressedObsFile(QStringLiteral("/tmp/rover.ubx")));
+
+    EXPECT_EQ(QFileInfo(HatanakaDecoder::restoredPathFor(QStringLiteral("/tmp/zimm3500.25d"))).fileName(),
+              QStringLiteral("zimm3500.25o"));
+    EXPECT_EQ(QFileInfo(HatanakaDecoder::restoredPathFor(QStringLiteral("/tmp/ZIMM00CHE_R_20253500000_01D_30S_GO.crx")))
+                      .fileName(),
+              QStringLiteral("ZIMM00CHE_R_20253500000_01D_30S_GO.rnx"));
+}
+
+//================================================================================
+TEST(HatanakaDecoderTest, DecodesCrinexSampleToMatchReferenceRinex) {
+    const QString dataDir = QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().filePath(QStringLiteral("data/hatanaka"));
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString outPath = tmp.filePath(QStringLiteral("sample.rnx"));
+
+    QString error;
+    ASSERT_TRUE(HatanakaDecoder::decompressFile(dataDir + QStringLiteral("/sample.crx"), outPath, &error))
+            << error.toStdString();
+
+    QFile decoded(outPath);
+    QFile expected(dataDir + QStringLiteral("/sample.rnx"));
+    ASSERT_TRUE(decoded.open(QIODevice::ReadOnly));
+    ASSERT_TRUE(expected.open(QIODevice::ReadOnly));
+    EXPECT_EQ(decoded.readAll(), expected.readAll());
+}
+
+//================================================================================
+TEST(HatanakaDecoderTest, GarbageInputFailsAndLeavesNoOutput) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const QString inPath = tmp.filePath(QStringLiteral("bad.crx"));
+    const QString outPath = tmp.filePath(QStringLiteral("bad.rnx"));
+    QFile in(inPath);
+    ASSERT_TRUE(in.open(QIODevice::WriteOnly));
+    in.write("this is not a compact rinex file\n");
+    in.close();
+
+    QString error;
+    EXPECT_FALSE(HatanakaDecoder::decompressFile(inPath, outPath, &error));
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_FALSE(QFileInfo::exists(outPath));
 }
 
 //================================================================================
@@ -142,4 +208,29 @@ TEST(PpkDatabaseTest, UpdatesPpkResultAndExportsToCsv) {
     EXPECT_TRUE(csv.contains(QStringLiteral("ppk_quality")));
     EXPECT_TRUE(csv.contains(QStringLiteral("FIX")));
     EXPECT_TRUE(csv.contains(QStringLiteral("NOAA:ZNY1")));
+}
+
+//================================================================================
+TEST(CorsStationCatalogTest, BuiltInStationsCoverAllPublicProviders) {
+    EXPECT_FALSE(CorsDownloader::builtInStations(QStringLiteral("bkg")).isEmpty());
+    EXPECT_FALSE(CorsDownloader::builtInStations(QStringLiteral("noaa")).isEmpty());
+    EXPECT_FALSE(CorsDownloader::builtInStations(QStringLiteral("earthscope")).isEmpty());
+    EXPECT_FALSE(CorsDownloader::builtInStations(QStringLiteral("ga")).isEmpty());
+}
+
+//================================================================================
+TEST(CorsStationCatalogTest, ParsesIgsNetworkCsv) {
+    const QByteArray csv =
+            "Site Name,City,Country,Latitude,Longitude\n"
+            "RAMO00ISR,Mitzpe Ramon,Israel,30.5976,34.7631\n"
+            "ZIMM00CHE,Zimmerwald,Switzerland,46.8771,7.4653\n"
+            "BAD,NoCoords,Nowhere,notanumber,0.0\n";
+
+    const QList<CorsStation> stations = CorsDownloader::parseIgsNetworkCsv(csv, QStringLiteral("bkg"));
+    ASSERT_EQ(stations.size(), 2);
+    EXPECT_EQ(stations[0].id, QStringLiteral("ramo"));
+    EXPECT_EQ(stations[0].name, QStringLiteral("Mitzpe Ramon"));
+    EXPECT_EQ(stations[0].country, QStringLiteral("Israel"));
+    EXPECT_NEAR(stations[0].lat, 30.5976, 1e-4);
+    EXPECT_EQ(stations[1].id, QStringLiteral("zimm"));
 }

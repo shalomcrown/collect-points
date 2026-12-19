@@ -109,6 +109,12 @@ void MapWidget::setSavedPoints(const QVector<SavedPointMarker>& points) {
 }
 
 //================================================================================
+void MapWidget::setCoverageCircles(const QVector<CoverageCircleOverlay>& circles) {
+    m_coverageCircles = circles;
+    update();
+}
+
+//================================================================================
 void MapWidget::setProjectName(const QString& project) {
     m_projectName = project;
     update();
@@ -192,6 +198,53 @@ void MapWidget::paintEvent(QPaintEvent*) {
     }
 
     // Saved map points with their names.
+    // Coverage circles (e.g. CORS base stations + PPK radius).
+    if (!m_coverageCircles.isEmpty()) {
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QFont stationFont = font();
+        stationFont.setPointSize(8);
+        stationFont.setBold(true);
+        painter.setFont(stationFont);
+        const QFontMetrics stationMetrics(stationFont);
+
+        for (const CoverageCircleOverlay& c : m_coverageCircles) {
+            const QPointF px = Geo::latLonToWorldPixel(c.lat, c.lon, m_zoom);
+            const QPointF pos(px.x() - topLeftX, px.y() - topLeftY);
+            const double mpp = Geo::metersPerPixel(c.lat, m_zoom);
+            const double radiusPx = (mpp > 0.0) ? (c.radiusKm * 1000.0 / mpp) : 0.0;
+
+            if (pos.x() + radiusPx < -50 || pos.y() + radiusPx < -50 ||
+                pos.x() - radiusPx > width() + 50 || pos.y() - radiusPx > height() + 50) {
+                continue;
+            }
+
+            if (radiusPx >= 2.0 && radiusPx <= 4000.0) {
+                const QColor fill = c.selected ? QColor(34, 197, 94, 55) : QColor(14, 165, 233, 35);
+                const QColor stroke = c.selected ? QColor(22, 163, 74, 220) : QColor(2, 132, 199, 170);
+                painter.setBrush(fill);
+                painter.setPen(QPen(stroke, c.selected ? 2.5 : 1.5));
+                painter.drawEllipse(pos, radiusPx, radiusPx);
+            }
+
+            painter.setPen(QPen(Qt::white, 2));
+            painter.setBrush(c.selected ? QColor(22, 163, 74) : QColor(2, 132, 199));
+            painter.drawEllipse(pos, c.selected ? 7.5 : 6.0, c.selected ? 7.5 : 6.0);
+
+            if (!c.label.isEmpty()) {
+                const int labelW = stationMetrics.horizontalAdvance(c.label) + 10;
+                const QRect labelRect(static_cast<int>(pos.x()) + 10,
+                                      static_cast<int>(pos.y()) - stationMetrics.height() / 2 - 3,
+                                      labelW,
+                                      stationMetrics.height() + 6);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(c.selected ? QColor(22, 101, 52, 220) : QColor(15, 23, 42, 180));
+                painter.drawRoundedRect(labelRect, 4, 4);
+                painter.setPen(Qt::white);
+                painter.drawText(labelRect, Qt::AlignCenter, c.label);
+            }
+        }
+    }
+
     {
         painter.setRenderHint(QPainter::Antialiasing, true);
         QFont pointFont = font();
@@ -365,6 +418,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
 void MapWidget::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         m_dragging = true;
+        m_pressPos = event->pos();
         m_lastDragPos = event->pos();
         setCursor(Qt::ClosedHandCursor);
         event->accept();
@@ -395,6 +449,26 @@ void MapWidget::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && m_dragging) {
         m_dragging = false;
         setCursor(Qt::OpenHandCursor);
+
+        if (!m_coverageCircles.isEmpty() && (event->pos() - m_pressPos).manhattanLength() <= 6) {
+            const QPointF centerPx = Geo::latLonToWorldPixel(m_centerLat, m_centerLon, m_zoom);
+            const double topLeftX = centerPx.x() - width() / 2.0;
+            const double topLeftY = centerPx.y() - height() / 2.0;
+            QString bestId;
+            double bestDist = 20.0;
+            for (const CoverageCircleOverlay& c : m_coverageCircles) {
+                const QPointF px = Geo::latLonToWorldPixel(c.lat, c.lon, m_zoom);
+                const QPointF pos(px.x() - topLeftX, px.y() - topLeftY);
+                const double d = std::hypot(pos.x() - event->position().x(), pos.y() - event->position().y());
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestId = c.id;
+                }
+            }
+            if (!bestId.isEmpty()) {
+                emit coverageCircleClicked(bestId);
+            }
+        }
         event->accept();
     }
 }

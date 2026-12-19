@@ -1,5 +1,6 @@
 #include "PpkProcessor.h"
 
+#include "HatanakaDecoder.h"
 #include "RinexConverter.h"
 
 #include <QDir>
@@ -38,6 +39,18 @@ bool ensureRinexFile(const QString& inputPath,
                      QString* error) {
     if (PpkProcessor::isRinexObsFile(inputPath)) {
         *obsOut = inputPath;
+        return true;
+    }
+
+    if (HatanakaDecoder::isCompressedObsFile(inputPath)) {
+        const QString restoredName = QFileInfo(HatanakaDecoder::restoredPathFor(inputPath)).fileName();
+        const QString restored = QDir(workDir).filePath(restoredName);
+        QString decodeError;
+        if (!HatanakaDecoder::decompressFile(inputPath, restored, &decodeError)) {
+            if (error) *error = QStringLiteral("Hatanaka decoding failed: %1").arg(decodeError);
+            return false;
+        }
+        *obsOut = restored;
         return true;
     }
 

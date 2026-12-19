@@ -22,6 +22,17 @@ struct CorsProvider {
 };
 
 //================================================================================
+struct CorsStation {
+    QString id;                  // 4-char station ID (lowercase, e.g. "ramo", "zimm")
+    QString name;                // city / site name
+    QString country;
+    QString providerId;          // "noaa", "bkg", "earthscope", "ga"
+    double lat = 0.0;
+    double lon = 0.0;
+    double coverageRadiusKm = 50.0;
+};
+
+//================================================================================
 struct CorsDownloadRequest {
     QString providerId;
     QString stationId;     // 4-char or 9-char station ID (e.g. "ZIMM" or "ALGO")
@@ -50,6 +61,8 @@ public:
     explicit CorsDownloader(QObject* parent = nullptr);
 
     static std::vector<CorsProvider> providers();
+    static QList<CorsStation> builtInStations(const QString& providerId);
+    static QList<CorsStation> parseIgsNetworkCsv(const QByteArray& csvData, const QString& providerId);
     static QString gpsHourLetter(int utcHour);  // 0..23 -> "a".."x"
     static QList<QUrl> buildObsUrls(const QString& providerId,
                                     const QString& stationId,
@@ -63,11 +76,13 @@ public:
     static QByteArray gunzip(const QByteArray& compressed);
 
     void start(const CorsDownloadRequest& request);
+    void fetchStationCatalog(const QString& providerId);
     void cancel();
 
 signals:
     void progress(const QString& message);
     void finished(const CorsDownloadResult& result);
+    void stationCatalogReady(const QList<CorsStation>& stations, const QString& error);
 
 private:
     void fetchNext();

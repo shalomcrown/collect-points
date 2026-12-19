@@ -126,3 +126,9 @@ POINT_COLLECTOR_GPS_DEVICE=/dev/ttyUSB0 POINT_COLLECTOR_GPS_BAUD=4800 \
 - `tests/`: GoogleTest unit tests.
 - `scripts/`: build and environment helpers.
 - `android/`: Android manifest and resources.
+
+## Third-party components
+
+- **Hatanaka (CRINEX) decoder** (`src/hatanaka/`): a port of the CRX2RNX tool from RNXCMP by GSI Japan, used to read compressed RINEX observation files. When you use or redistribute this code, please cite:
+
+  Hatanaka, Y. (2008). A Compression Format and Tools for GNSS Observation Data. *Bulletin of the GSI of Japan*, 55, 21–30.

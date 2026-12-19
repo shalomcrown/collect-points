@@ -22,6 +22,17 @@ struct SavedPointMarker {
 };
 
 //================================================================================
+// A CORS / base station marker with a translucent coverage circle on the map.
+struct CoverageCircleOverlay {
+    QString id;
+    QString label;
+    double lat = 0.0;
+    double lon = 0.0;
+    double radiusKm = 50.0;
+    bool selected = false;
+};
+
+//================================================================================
 class MapWidget : public QWidget {
     Q_OBJECT
 
@@ -42,12 +53,14 @@ public:
     void setGpsPosition(double lat, double lon, double horizontalAccuracyMeters);
     void setGpsHudInfo(const GpsHudInfo& info);
     void setSavedPoints(const QVector<SavedPointMarker>& points);
+    void setCoverageCircles(const QVector<CoverageCircleOverlay>& circles);
     void setProjectName(const QString& project);
 
 signals:
     void centerChanged(double lat, double lon);
     void zoomChanged(double zoom);
     void mapPointRequested(double lat, double lon);
+    void coverageCircleClicked(const QString& id);
 
 protected:
     bool event(QEvent* event) override;
@@ -73,9 +86,11 @@ private:
     double m_gpsAccuracyMeters = -1.0;
     GpsHudInfo m_gpsHud;
     QVector<SavedPointMarker> m_savedPoints;
+    QVector<CoverageCircleOverlay> m_coverageCircles;
     QString m_projectName;
 
     bool m_dragging = false;
+    QPoint m_pressPos;
     QPoint m_lastDragPos;
 
     // Pinch state: the geo point under the fingers stays under them while zooming.

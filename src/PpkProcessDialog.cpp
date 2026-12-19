@@ -1,5 +1,7 @@
 #include "PpkProcessDialog.h"
 
+#include "CorsStationDialog.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -152,13 +154,17 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
             m_providerCombo->addItem(QStringLiteral("%1 (%2)").arg(p.name, p.region), p.id);
         }
     }
+    auto* stationRow = new QHBoxLayout();
     m_stationIdEdit = new QLineEdit(corsPage);
     m_stationIdEdit->setMaxLength(9);
-    m_stationIdEdit->setPlaceholderText(tr("4-char station ID (e.g. zimm, zny1)"));
+    m_stationIdEdit->setPlaceholderText(tr("4-char station ID (e.g. ramo, zimm, zny1)"));
+    auto* pickStationButton = new QPushButton(tr("Select on Map..."), corsPage);
+    stationRow->addWidget(m_stationIdEdit, 1);
+    stationRow->addWidget(pickStationButton);
     m_providerHintLabel = new QLabel(corsPage);
     m_providerHintLabel->setWordWrap(true);
     corsForm->addRow(tr("Provider:"), m_providerCombo);
-    corsForm->addRow(tr("Station ID:"), m_stationIdEdit);
+    corsForm->addRow(tr("Station ID:"), stationRow);
     corsForm->addRow(QString(), m_providerHintLabel);
     m_sourceStack->addWidget(corsPage);
 
@@ -214,6 +220,7 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     connect(m_corsRadio, &QRadioButton::toggled, this, &PpkProcessDialog::onSourceModeChanged);
     connect(m_customRadio, &QRadioButton::toggled, this, &PpkProcessDialog::onSourceModeChanged);
     connect(m_providerCombo, &QComboBox::currentIndexChanged, this, &PpkProcessDialog::onProviderChanged);
+    connect(pickStationButton, &QPushButton::clicked, this, &PpkProcessDialog::pickCorsStationOnMap);
     connect(obsBrowse, &QPushButton::clicked, this, &PpkProcessDialog::browseBaseObs);
     connect(navBrowse, &QPushButton::clicked, this, &PpkProcessDialog::browseBaseNav);
     connect(m_overrideBasePosCheck, &QCheckBox::toggled, this, [this](bool on) {
@@ -346,12 +353,44 @@ void PpkProcessDialog::onProviderChanged() {
 }
 
 //================================================================================
+void PpkProcessDialog::pickCorsStationOnMap() {
+    const QString providerId = m_providerCombo->currentData().toString();
+    const QString providerName = m_providerCombo->currentText();
+
+    // Compute centroid and markers from checked points (falling back to all listed points).
+    QVector<SavedPointMarker> markers;
+    double sumLat = 0.0;
+    double sumLon = 0.0;
+    int count = 0;
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        if (m_table->item(row, ColSelect) && m_table->item(row, ColSelect)->checkState() == Qt::Checked) {
+            const PointRecord& r = m_points[row];
+            const double lat = r.gpsLat.value_or(r.lat);
+            const double lon = r.gpsLon.value_or(r.lon);
+            markers.append({lat, lon, r.name});
+            sumLat += lat;
+            sumLon += lon;
+            ++count;
+        }
+    }
+    GeoCoord center;
+    if (count > 0) {
+        center = GeoCoord{sumLat / count, sumLon / count, 0.0, true};
+    }
+
+    CorsStationDialog dlg(providerId, providerName, center, markers, this);
+    if (dlg.exec() == QDialog::Accepted && !dlg.selectedStationId().isEmpty()) {
+        m_stationIdEdit->setText(dlg.selectedStationId().toUpper());
+    }
+}
+
+//================================================================================
 void PpkProcessDialog::browseBaseObs() {
     const QStringList files = QFileDialog::getOpenFileNames(
             this,
             tr("Select Base Station Observation File(s)"),
             QString(),
-            tr("GNSS / RINEX Files (*.obs *.rnx *.??o *.ubx *.sbf *.gps);;All Files (*)"));
+            tr("GNSS / RINEX Files (*.obs *.rnx *.??o *.crx *.??d *.ubx *.sbf *.gps);;All Files (*)"));
     if (!files.isEmpty()) {
         m_baseObsEdit->setText(files.join(QLatin1Char(';')));
     }

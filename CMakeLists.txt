@@ -103,8 +103,11 @@ set(POINT_COLLECTOR_SOURCES
         src/LocalPointAverager.cpp
         src/PointDatabase.cpp
         src/RinexConverter.cpp
+        src/hatanaka/crinex_decode.c
+        src/HatanakaDecoder.cpp
         src/PpkProcessor.cpp
         src/CorsDownloader.cpp
+        src/CorsStationDialog.cpp
         src/PointCollectionJob.cpp
         src/MapPointDialog.cpp
         src/OpenProjectDialog.cpp
