@@ -204,6 +204,8 @@ TEST(GnssAveragingTest, DetectsSeptentrioCliPrompt) {
     const std::string resp = "\r\nUSB2> ";
     parser.feed(reinterpret_cast<const std::uint8_t*>(resp.data()), resp.size());
     EXPECT_EQ(detected, "USB2");
+    EXPECT_EQ(parser.primaryProtocol(), GnssProtocol::Sbf);
+    EXPECT_GE(parser.validFrameCount(), 1);
 }
 
 //================================================================================
@@ -231,9 +233,28 @@ TEST(GnssCmdTest, BuildsValidUbxAndPpkCommands) {
     ASSERT_EQ(probes.size(), 3u);
     EXPECT_EQ(parser.feed(probes[0].data(), probes[0].size()), 1);  // valid UBX-MON-VER poll
 
-    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Ubx).size(), 1u);
-    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::NovatelBinary).size(), 1u);
+    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Ubx).size(), 4u);
+    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::NovatelBinary).size(), 2u);
     EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Sbf, "USB1").size(), 1u);
+    EXPECT_EQ(GnssCmd::forceEnableFixCommands(GnssProtocol::Sbf, "USB1").size(), 2u);
+
+    const auto ubxSeed = GnssCmd::timeAndPositionSeedCommands(
+            GnssProtocol::Ubx, 2026, 12, 18, 12, 0, 0, 32.0853, 34.7818, 25.0);
+    ASSERT_EQ(ubxSeed.size(), 2u);
+    EXPECT_EQ(parser.feed(ubxSeed[0].data(), ubxSeed[0].size()), 1);
+    EXPECT_EQ(parser.feed(ubxSeed[1].data(), ubxSeed[1].size()), 1);
+
+    const auto novSeed = GnssCmd::timeAndPositionSeedCommands(
+            GnssProtocol::NovatelBinary, 2026, 12, 18, 12, 0, 0, 32.0853, 34.7818, 25.0);
+    ASSERT_EQ(novSeed.size(), 2u);
+    const std::string novTime(novSeed[0].begin(), novSeed[0].end());
+    EXPECT_TRUE(novTime.rfind("SETAPPROXTIME ", 0) == 0);
+
+    const auto sbfSeed = GnssCmd::timeAndPositionSeedCommands(
+            GnssProtocol::Sbf, 2026, 12, 18, 12, 0, 0, 32.0853, 34.7818, 25.0);
+    ASSERT_EQ(sbfSeed.size(), 1u);
+    const std::string sbfPos(sbfSeed[0].begin(), sbfSeed[0].end());
+    EXPECT_TRUE(sbfPos.rfind("setInitialPosition,Geodetic,", 0) == 0);
 }
 
 //================================================================================
@@ -300,4 +321,61 @@ TEST(PointCollectionJobTest, QueuedCompletionWithDeleteLaterAndNestedEventLoopDo
     ASSERT_TRUE(received.avgVStdM.has_value());
     ASSERT_TRUE(received.hAccM.has_value());
     EXPECT_DOUBLE_EQ(*received.hAccM, 1.2);
+}
+
+//================================================================================
+TEST(GnssRfStatusTest, DetectsUbxSpoofingAndJamming) {
+    GnssStreamParser parser;
+    GnssRfStatus latest;
+    parser.setRfStatusHandler([&](const GnssRfStatus& rf) { latest = rf; });
+
+    // UBX-NAV-STATUS (0x01 0x03) with flags2@7 spoofDetState = 2 (bits 4..3 = 0b10 => 0x10).
+    std::vector<std::uint8_t> navStatus(16, 0);
+    navStatus[7] = 0x10;
+    const auto f1 = GnssCmd::ubxFrame(0x01, 0x03, navStatus);
+    ASSERT_EQ(parser.feed(f1.data(), f1.size()), 1);
+    EXPECT_TRUE(latest.spoofingDetected);
+    EXPECT_FALSE(latest.jammingDetected);
+
+    // UBX-MON-HW (0x0A 0x09) with flags@22 jammingState = 3 (bits 3..2 = 0b11 => 0x0C).
+    std::vector<std::uint8_t> monHw(60, 0);
+    monHw[22] = 0x0C;
+    const auto f2 = GnssCmd::ubxFrame(0x0A, 0x09, monHw);
+    ASSERT_EQ(parser.feed(f2.data(), f2.size()), 1);
+    EXPECT_TRUE(latest.spoofingDetected);
+    EXPECT_TRUE(latest.jammingDetected);
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, AbortsLocalAveragingOnStationaryJumpSpoofing) {
+    CollectionOptions opts;
+    opts.pointName = QStringLiteral("PT-SPOOF");
+    opts.averaging = AveragingMode::Local;
+    opts.durationSeconds = 120;
+    opts.mapLat = 32.0853;
+    opts.mapLon = 34.7818;
+
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.lat = 32.0853;
+    gps.lon = 34.7818;
+    gps.altMsl = 25.0;
+
+    PointCollectionJob job(opts, nullptr, gps);
+    QString error;
+    ASSERT_TRUE(job.start(&error)) << error.toStdString();
+
+    QString abortReason;
+    QObject::connect(&job, &PointCollectionJob::aborted, [&](const QString& reason) { abortReason = reason; });
+
+    for (int i = 0; i < 6; ++i) {
+        job.onPositionUpdate(32.0853, 34.7818, 25.0, gps);
+    }
+    EXPECT_TRUE(abortReason.isEmpty());
+    EXPECT_TRUE(job.isActive());
+
+    // Sudden ~1.1 km jump during stationary averaging triggers spoofing abort.
+    job.onPositionUpdate(32.0953, 34.7818, 25.0, gps);
+    EXPECT_FALSE(abortReason.isEmpty());
+    EXPECT_FALSE(job.isActive());
 }

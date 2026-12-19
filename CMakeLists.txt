@@ -29,6 +29,16 @@ add_library(rtklib_convrnx STATIC
         "${RTKLIB_SRC}/pntpos.c"
         "${RTKLIB_SRC}/ephemeris.c"
         "${RTKLIB_SRC}/ionex.c"
+        "${RTKLIB_SRC}/postpos.c"
+        "${RTKLIB_SRC}/rtkpos.c"
+        "${RTKLIB_SRC}/lambda.c"
+        "${RTKLIB_SRC}/solution.c"
+        "${RTKLIB_SRC}/ppp.c"
+        "${RTKLIB_SRC}/ppp_ar.c"
+        "${RTKLIB_SRC}/geoid.c"
+        "${RTKLIB_SRC}/tides.c"
+        "${RTKLIB_SRC}/datum.c"
+        "${RTKLIB_SRC}/options.c"
         "${RTKLIB_SRC}/rcv/novatel.c"
         "${RTKLIB_SRC}/rcv/ublox.c"
         "${RTKLIB_SRC}/rcv/crescent.c"
@@ -54,6 +64,7 @@ endif()
 set_target_properties(rtklib_convrnx PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql)
+find_package(ZLIB REQUIRED)
 if(ANDROID)
     # Without Positioning the GPS code is compiled out and the app silently gets no location.
     find_package(Qt6 REQUIRED COMPONENTS Positioning)
@@ -92,10 +103,13 @@ set(POINT_COLLECTOR_SOURCES
         src/LocalPointAverager.cpp
         src/PointDatabase.cpp
         src/RinexConverter.cpp
+        src/PpkProcessor.cpp
+        src/CorsDownloader.cpp
         src/PointCollectionJob.cpp
         src/MapPointDialog.cpp
         src/OpenProjectDialog.cpp
         src/PpkFinishDialog.cpp
+        src/PpkProcessDialog.cpp
         src/SavedPointsDialog.cpp
         src/MainWindow.cpp
 )
@@ -167,6 +181,7 @@ if(ANDROID)
 endif()
 target_link_libraries(point-collector PRIVATE
         rtklib_convrnx
+        ZLIB::ZLIB
         Qt::Core
         Qt::Gui
         Qt::Widgets
@@ -204,6 +219,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/map_point_test.cpp
             tests/point_database_test.cpp
             tests/averaging_ppk_test.cpp
+            tests/ppk_processor_test.cpp
             ${POINT_COLLECTOR_SOURCES}
     )
     target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")
@@ -212,6 +228,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(point_collector_tests PRIVATE
             GTest::gtest
             rtklib_convrnx
+            ZLIB::ZLIB
             Qt::Core
             Qt::Gui
             Qt::Widgets

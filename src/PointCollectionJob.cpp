@@ -145,6 +145,10 @@ bool PointCollectionJob::start(QString* error) {
         }
     }
 
+    if (m_serial) {
+        connect(m_serial, &SerialGpsReader::spoofingDetected, this, &PointCollectionJob::onSpoofingDetected);
+    }
+
     m_tickTimer->start();
     onTick();
     return true;
@@ -169,6 +173,10 @@ void PointCollectionJob::onPositionUpdate(double lat, double lon, double altMsl,
     m_latestGps = latestGps;
 
     if (m_options.averaging == AveragingMode::Local) {
+        if (m_localAverager.isStationaryJump(lat, lon, altMsl)) {
+            onSpoofingDetected(QStringLiteral("Sudden position jump detected during stationary averaging"));
+            return;
+        }
         const double elapsedSec = m_elapsed.elapsed() / 1000.0;
         m_localAverager.addFix(lat, lon, altMsl, elapsedSec);
         if (m_localAverager.isComplete(elapsedSec)) {
@@ -199,6 +207,27 @@ void PointCollectionJob::onRawFrame(GnssProtocol protocol, const QByteArray& fra
     if (written > 0) {
         m_ppkBytes += written;
     }
+}
+
+//================================================================================
+void PointCollectionJob::onSpoofingDetected(const QString& reason) {
+    if (!m_active) return;
+    if (m_options.averaging == AveragingMode::None) {
+        // Only abort averaging jobs when spoofing is detected.
+        return;
+    }
+    m_active = false;
+    m_tickTimer->stop();
+    stopHardwareModes();
+
+    if (m_ppkFile.isOpen()) {
+        m_ppkFile.close();
+    }
+    if (!m_ppkPath.isEmpty()) {
+        QFile::remove(m_ppkPath);
+        m_ppkPath.clear();
+    }
+    emit aborted(reason);
 }
 
 //================================================================================

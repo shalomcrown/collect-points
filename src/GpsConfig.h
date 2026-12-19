@@ -36,4 +36,7 @@ struct GpsHudInfo {
     int satellitesInView = -1;
     double hdop = -1.0;
     double pdop = -1.0;
+    bool jammingDetected = false;
+    bool spoofingDetected = false;
+    QString rfWarningText;
 };

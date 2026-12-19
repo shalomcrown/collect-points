@@ -64,6 +64,7 @@ public:
     void onDeviceAveragingStatus(const GnssAveragingStatus& status);
     void onRawFrame(GnssProtocol protocol, const QByteArray& frame);
     void onSeptentrioPortDetected(const QString& port);
+    void onSpoofingDetected(const QString& reason);
 
     void finishNow();
     void cancel();
@@ -78,6 +79,7 @@ signals:
     void progressChanged(const CollectionProgress& progress);
     void completed(const PointRecord& record, GnssProtocol ppkProtocol);
     void cancelled();
+    void aborted(const QString& reason);
 
 private:
     void onTick();

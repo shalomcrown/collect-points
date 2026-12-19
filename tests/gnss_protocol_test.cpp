@@ -276,6 +276,18 @@ TEST(GnssProtocolTest, UbxBadChecksumIsRejected) {
 // Septentrio SBF
 
 //================================================================================
+TEST(GnssProtocolTest, SbfSatVisibilityReportsSatellitesInView) {
+    Bytes block = sbfBlock(4012, 16 + 35 * 8);
+    block[14] = 35;  // N: satellites in view
+    block[15] = 8;   // SBLength
+    putU16(block, 2, sbfCrc16(block.data() + 4, block.size() - 4));
+
+    GnssStreamParser parser;
+    ASSERT_EQ(parser.feed(block.data(), block.size()), 1);
+    EXPECT_EQ(parser.latestTelemetry().satellitesInView, 35);
+}
+
+//================================================================================
 TEST(GnssProtocolTest, SbfPvtGeodeticWithFixReportsPosition) {
     Bytes block = sbfBlock(4007, 100);
     block[14] = 1;  // mode: stand-alone PVT
@@ -471,6 +483,32 @@ TEST(GnssProtocolTest, NmeaAuxSentencesPopulateSatsDopAndAccuracy) {
     EXPECT_NEAR(t.pdop, 1.8, 1e-6);
     EXPECT_NEAR(t.horizontalAccuracyMeters, 1.0, 1e-6);
     EXPECT_NEAR(t.verticalAccuracyMeters, 1.5, 1e-6);
+}
+
+TEST(GnssProtocolTest, NmeaGsvSumsInViewAcrossConstellations) {
+    GnssStreamParser parser;
+    // GPS reports 9 in view; GLONASS set reports 0 and must not wipe the GPS count.
+    const std::string stream =
+            nmea("GPGSV,1,1,09,03,00,000,14,10,00,000,23") +
+            nmea("GLGSV,1,1,00");
+    const Bytes bytes = bytesOf(stream);
+    EXPECT_EQ(parser.feed(bytes.data(), bytes.size()), 2);
+    EXPECT_EQ(parser.latestTelemetry().satellitesInView, 9);
+}
+
+//================================================================================
+TEST(GnssProtocolTest, UbxNavSatTakesPrecedenceOverPartialNmeaGsv) {
+    GnssStreamParser parser;
+    std::vector<std::uint8_t> navSatPayload(8, 0);
+    navSatPayload[5] = 24;  // numSvs = 24 across all constellations
+    const auto navSat = GnssCmd::ubxFrame(0x01, 0x35, navSatPayload);
+    ASSERT_EQ(parser.feed(navSat.data(), navSat.size()), 1);
+    EXPECT_EQ(parser.latestTelemetry().satellitesInView, 24);
+
+    // Partial NMEA GSV reporting only 6 must not overwrite UBX-NAV-SAT.
+    const Bytes gsv = bytesOf(nmea("GPGSV,1,1,06,03,00,000,14"));
+    ASSERT_EQ(parser.feed(gsv.data(), gsv.size()), 1);
+    EXPECT_EQ(parser.latestTelemetry().satellitesInView, 24);
 }
 
 //================================================================================

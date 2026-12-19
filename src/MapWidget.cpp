@@ -291,6 +291,23 @@ void MapWidget::paintEvent(QPaintEvent*) {
         drawWrappedPill(topText, std::max(120, width() - 128), 12, false);
     }
 
+    // High-contrast RF warning pill when spoofing or jamming is detected.
+    if (m_gpsHud.spoofingDetected || m_gpsHud.jammingDetected) {
+        const bool spoofing = m_gpsHud.spoofingDetected;
+        const QString warnText = spoofing
+                ? QStringLiteral("⚠ SPOOFING DETECTED")
+                : QStringLiteral("⚠ JAMMING DETECTED");
+        const int warnW = std::min(width() - 128, fm.horizontalAdvance(warnText) + 20);
+        const int warnH = fm.height() + 10;
+        const QRect warnRect((width() - warnW) / 2, 46, warnW, warnH);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setBrush(spoofing ? QColor(198, 40, 40, 235) : QColor(230, 126, 34, 235));
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(warnRect, 6, 6);
+        painter.setPen(Qt::white);
+        painter.drawText(warnRect, Qt::AlignCenter, warnText);
+    }
+
     // Active project badge (top-left on desktop, below the menu button on Android).
     if (!m_projectName.isEmpty()) {
         const QString projText = QStringLiteral("Project: %1").arg(m_projectName);

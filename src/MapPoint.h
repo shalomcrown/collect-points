@@ -55,6 +55,17 @@ struct PointRecord {
     std::optional<double> avgHStdM;  // final horizontal SD from averaging; empty if not averaging
     std::optional<double> avgVStdM;  // final vertical SD from averaging; empty if not averaging
     QString ppkFile;       // local path to raw PPK recording, empty if none
+
+    // Post-processed PPK solution (populated when PPK processing is applied).
+    std::optional<double> ppkLat;
+    std::optional<double> ppkLon;
+    std::optional<double> ppkAlt;          // ellipsoidal height (m)
+    QString ppkQuality;                    // "FIX", "FLOAT", "SINGLE", etc.
+    std::optional<double> ppkHStdM;
+    std::optional<double> ppkVStdM;
+    std::optional<double> ppkArRatio;
+    std::optional<double> ppkBaselineKm;
+    QString ppkBaseName;
 };
 
 //================================================================================

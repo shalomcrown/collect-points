@@ -4,10 +4,18 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
 enum class GnssProtocol { None, Nmea, Ubx, Sbf, NovatelBinary };
+
+//================================================================================
+struct GnssRfStatus {
+    bool jammingDetected = false;
+    bool spoofingDetected = false;
+    std::string detail;
+};
 
 //================================================================================
 struct GnssFix {
@@ -21,6 +29,11 @@ struct GnssFix {
     int satellitesInView = -1;
     double hdop = -1.0;
     double pdop = -1.0;
+    // NMEA GSV in-view counts per talker (GP, GL, GA, GB...). Summed for satellitesInView so one
+    // constellation reporting 0 cannot overwrite the others.
+    std::map<std::string, int> gsvInViewByTalker;
+    // Set when a binary message (e.g. UBX-NAV-SAT) provides authoritative total satellites in view.
+    bool hasBinarySatsInView = false;
 };
 
 //================================================================================
@@ -49,6 +62,7 @@ class GnssStreamParser {
 public:
     using FixHandler = std::function<void(const GnssFix&)>;
     using AveragingHandler = std::function<void(const GnssAveragingStatus&)>;
+    using RfStatusHandler = std::function<void(const GnssRfStatus&)>;
     using FrameHandler = std::function<void(GnssProtocol, const std::uint8_t*, std::size_t)>;
     using PromptHandler = std::function<void(const std::string&)>;
 
@@ -56,6 +70,9 @@ public:
 
     //================================================================================
     void setAveragingHandler(AveragingHandler handler) { m_onAveraging = std::move(handler); }
+
+    //================================================================================
+    void setRfStatusHandler(RfStatusHandler handler) { m_onRfStatus = std::move(handler); }
 
     //================================================================================
     void setFrameHandler(FrameHandler handler) { m_onFrame = std::move(handler); }
@@ -78,17 +95,22 @@ public:
     //================================================================================
     const GnssFix& latestTelemetry() const { return m_telemetry; }
 
+    //================================================================================
+    const GnssRfStatus& latestRfStatus() const { return m_rfStatus; }
+
 private:
     void recordProtocol(GnssProtocol protocol);
 
     FixHandler m_onFix;
     AveragingHandler m_onAveraging;
+    RfStatusHandler m_onRfStatus;
     FrameHandler m_onFrame;
     PromptHandler m_onPrompt;
     std::vector<std::uint8_t> m_buffer;
     int m_validFrames = 0;
     GnssProtocol m_primaryProtocol = GnssProtocol::None;
     GnssFix m_telemetry;
+    GnssRfStatus m_rfStatus;
 };
 
 //================================================================================
@@ -99,9 +121,20 @@ namespace GnssCmd {
 // UBX-MON-VER poll (u-blox), CRLF prompt trigger (Septentrio), LOG VERSIONA ONCE (NovAtel).
 std::vector<std::vector<std::uint8_t>> probeCommands();
 
-// Enable 1 Hz native binary position/fix output on the current port (UBX-NAV-PVT, BESTPOSB, or SBF PVTGeodetic).
+// Enable 1 Hz native binary position/fix + RF status output on the current port
+// (UBX-NAV-PVT/STATUS/MON-HW, BESTPOSB/RXSTATUSB, or SBF PVTGeodetic+RFStatus).
 std::vector<std::vector<std::uint8_t>> enableFixCommands(GnssProtocol protocol,
                                                          const std::string& septentrioPort = "USB1");
+
+// Stronger fallback sent if no fixes arrive within 5 s of lock (e.g. switches a Septentrio
+// port's DataInOut to include SBF before enabling PVTGeodetic+DOP+RFStatus).
+std::vector<std::vector<std::uint8_t>> forceEnableFixCommands(GnssProtocol protocol,
+                                                              const std::string& septentrioPort = "USB1");
+
+// Seed approximate UTC time and position to speed up cold/warm starts.
+std::vector<std::vector<std::uint8_t>> timeAndPositionSeedCommands(
+        GnssProtocol protocol, int year, int month, int day, int hour, int minute, int second,
+        double latDeg, double lonDeg, double altMeters = 0.0);
 
 std::vector<std::uint8_t> ubxFrame(std::uint8_t msgClass, std::uint8_t msgId,
                                    const std::vector<std::uint8_t>& payload);

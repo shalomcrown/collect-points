@@ -30,6 +30,8 @@ public:
 
     GeoCoord meanGeodetic() const;
     bool hasStabilityWindow() const;
+    bool isStationaryJump(double latDeg, double lonDeg, double altMeters,
+                          double maxHorizontalJumpM = 50.0, double maxVerticalJumpM = 100.0) const;
     std::optional<double> horizontalStdM() const;
     std::optional<double> verticalStdM() const;
     bool isComplete(double elapsedSeconds) const;

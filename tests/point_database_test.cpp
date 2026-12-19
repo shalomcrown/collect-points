@@ -305,7 +305,7 @@ TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
     const QStringList lines = csvLines(PointDatabase::toCsv({record}));
     ASSERT_EQ(lines.size(), 2);
     const QStringList cells = lines[1].split(QLatin1Char(','));
-    ASSERT_EQ(cells.size(), 22);
+    ASSERT_EQ(cells.size(), 31);
     EXPECT_EQ(cells[0], QStringLiteral("7"));
     EXPECT_EQ(cells[1], QStringLiteral("Site A"));
     EXPECT_EQ(cells[2], QStringLiteral("PT-001"));

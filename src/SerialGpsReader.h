@@ -35,6 +35,7 @@ public:
     void stop();
     bool isRunning() const;
     bool write(const QByteArray& data);
+    void setApproximatePosition(double latDeg, double lonDeg, double altMeters = 0.0);
 
     GnssProtocol primaryProtocol() const;
 
@@ -49,11 +50,13 @@ signals:
     void averagingStatusUpdated(const GnssAveragingStatus& status);
     void rawFrameReceived(GnssProtocol protocol, const QByteArray& frame);
     void septentrioPortDetected(const QString& port);
+    void spoofingDetected(const QString& reason);
 
 private:
     bool tryBaudRate(int baudRate);
     void lockBaudRate();
     void maybeEnableNativeFixes();
+    void onFixWatchdogTimeout();
     void emitHudInfo();
     void feedChunk(const std::uint8_t* data, std::size_t size);
     void onReadable();
@@ -67,13 +70,19 @@ private:
     QString m_devicePath;
     QSocketNotifier* m_notifier = nullptr;
     QTimer* m_dwellTimer = nullptr;
+    QTimer* m_fixWatchdogTimer = nullptr;
     GnssStreamParser m_parser;
     QString m_septentrioPort;
 
     bool m_autoBaud = false;
     bool m_locked = false;
+    bool m_fixReceivedSinceLock = false;
     int m_baudRate = 0;
     bool m_nativeFixesRequested = false;
+    bool m_hasApproxPos = false;
+    double m_approxLat = 0.0;
+    double m_approxLon = 0.0;
+    double m_approxAlt = 0.0;
     std::vector<int> m_sweep;
     std::size_t m_sweepIndex = 0;
 

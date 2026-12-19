@@ -56,7 +56,9 @@ private:
     void onCollectionProgress(const CollectionProgress& progress);
     void onCollectionCompleted(const PointRecord& record, GnssProtocol ppkProtocol);
     void onCollectionCancelled();
+    void onCollectionAborted(const QString& reason);
     void openSavedPoints();
+    void openPpkProcessDialog();
     void openProjectDialog();
     void setActiveProject(const QString& project);
     void refreshSavedPointMarkers();

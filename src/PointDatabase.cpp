@@ -12,11 +12,13 @@
 
 namespace {
 
-constexpr int kSchemaVersion = 4;
+constexpr int kSchemaVersion = 5;
 
 const QString kColumns = QStringLiteral(
         "id, project, name, timestamp_utc, method, lat, lon, alt, gps_lat, gps_lon, gps_alt, distance_m, "
-        "h_acc_m, v_acc_m, gps_type, sats_used, sats_in_view, hdop, pdop, avg_h_std_m, avg_v_std_m, ppk_file");
+        "h_acc_m, v_acc_m, gps_type, sats_used, sats_in_view, hdop, pdop, avg_h_std_m, avg_v_std_m, ppk_file, "
+        "ppk_lat, ppk_lon, ppk_alt, ppk_quality, ppk_h_std_m, ppk_v_std_m, ppk_ar_ratio, ppk_baseline_km, "
+        "ppk_base_name");
 
 //================================================================================
 QVariant variantOf(const std::optional<double>& value) {
@@ -65,6 +67,15 @@ PointRecord recordFromQuery(const QSqlQuery& query) {
     record.avgHStdM = optionalDouble(query.value(19));
     record.avgVStdM = optionalDouble(query.value(20));
     record.ppkFile = query.value(21).toString();
+    record.ppkLat = optionalDouble(query.value(22));
+    record.ppkLon = optionalDouble(query.value(23));
+    record.ppkAlt = optionalDouble(query.value(24));
+    record.ppkQuality = query.value(25).toString();
+    record.ppkHStdM = optionalDouble(query.value(26));
+    record.ppkVStdM = optionalDouble(query.value(27));
+    record.ppkArRatio = optionalDouble(query.value(28));
+    record.ppkBaselineKm = optionalDouble(query.value(29));
+    record.ppkBaseName = query.value(30).toString();
     return record;
 }
 
@@ -138,48 +149,49 @@ bool PointDatabase::open(const QString& path, QString* error) {
             " pdop REAL,"
             " avg_h_std_m REAL,"
             " avg_v_std_m REAL,"
-            " ppk_file TEXT NOT NULL DEFAULT '')"));
+            " ppk_file TEXT NOT NULL DEFAULT '',"
+            " ppk_lat REAL,"
+            " ppk_lon REAL,"
+            " ppk_alt REAL,"
+            " ppk_quality TEXT NOT NULL DEFAULT '',"
+            " ppk_h_std_m REAL,"
+            " ppk_v_std_m REAL,"
+            " ppk_ar_ratio REAL,"
+            " ppk_baseline_km REAL,"
+            " ppk_base_name TEXT NOT NULL DEFAULT '')"));
     if (!created) {
         if (error) *error = query.lastError().text();
         return false;
     }
 
-    // Migrate older databases that predate project, ppk_file, or averaging SD columns.
-    bool hasProjectColumn = false;
-    bool hasPpkFileColumn = false;
-    bool hasAvgHStdColumn = false;
-    bool hasAvgVStdColumn = false;
+    // Migrate older databases that predate project, ppk_file, averaging SD, or PPK result columns.
+    QStringList existingCols;
     if (query.exec(QStringLiteral("PRAGMA table_info(points)"))) {
         while (query.next()) {
-            const QString col = query.value(1).toString();
-            if (col == QStringLiteral("project")) hasProjectColumn = true;
-            if (col == QStringLiteral("ppk_file")) hasPpkFileColumn = true;
-            if (col == QStringLiteral("avg_h_std_m")) hasAvgHStdColumn = true;
-            if (col == QStringLiteral("avg_v_std_m")) hasAvgVStdColumn = true;
+            existingCols.append(query.value(1).toString());
         }
     }
-    if (!hasProjectColumn) {
-        if (!query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN project TEXT NOT NULL DEFAULT ''"))) {
-            if (error) *error = query.lastError().text();
-            return false;
-        }
-    }
-    if (!hasPpkFileColumn) {
-        if (!query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN ppk_file TEXT NOT NULL DEFAULT ''"))) {
-            if (error) *error = query.lastError().text();
-            return false;
-        }
-    }
-    if (!hasAvgHStdColumn) {
-        if (!query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN avg_h_std_m REAL"))) {
-            if (error) *error = query.lastError().text();
-            return false;
-        }
-    }
-    if (!hasAvgVStdColumn) {
-        if (!query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN avg_v_std_m REAL"))) {
-            if (error) *error = query.lastError().text();
-            return false;
+    const QList<QPair<QString, QString>> migrations = {
+            {QStringLiteral("project"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+            {QStringLiteral("ppk_file"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+            {QStringLiteral("avg_h_std_m"), QStringLiteral("REAL")},
+            {QStringLiteral("avg_v_std_m"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_lat"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_lon"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_alt"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_quality"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+            {QStringLiteral("ppk_h_std_m"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_v_std_m"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_ar_ratio"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_baseline_km"), QStringLiteral("REAL")},
+            {QStringLiteral("ppk_base_name"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+    };
+    for (const auto& [colName, colDef] : migrations) {
+        if (!existingCols.contains(colName)) {
+            if (!query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN %1 %2").arg(colName, colDef))) {
+                if (error) *error = query.lastError().text();
+                return false;
+            }
         }
     }
 
@@ -199,8 +211,10 @@ std::optional<qint64> PointDatabase::insert(const PointRecord& record, QString* 
     query.prepare(QStringLiteral(
             "INSERT INTO points (project, name, timestamp_utc, method, lat, lon, alt, gps_lat, gps_lon, gps_alt, "
             "distance_m, h_acc_m, v_acc_m, gps_type, sats_used, sats_in_view, hdop, pdop, "
-            "avg_h_std_m, avg_v_std_m, ppk_file) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+            "avg_h_std_m, avg_v_std_m, ppk_file, "
+            "ppk_lat, ppk_lon, ppk_alt, ppk_quality, ppk_h_std_m, ppk_v_std_m, ppk_ar_ratio, ppk_baseline_km, "
+            "ppk_base_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(record.project.isEmpty() ? QStringLiteral("") : record.project);
     query.addBindValue(record.name);
     query.addBindValue(record.timestampUtc);
@@ -222,6 +236,15 @@ std::optional<qint64> PointDatabase::insert(const PointRecord& record, QString* 
     query.addBindValue(variantOf(record.avgHStdM));
     query.addBindValue(variantOf(record.avgVStdM));
     query.addBindValue(record.ppkFile.isEmpty() ? QStringLiteral("") : record.ppkFile);
+    query.addBindValue(variantOf(record.ppkLat));
+    query.addBindValue(variantOf(record.ppkLon));
+    query.addBindValue(variantOf(record.ppkAlt));
+    query.addBindValue(record.ppkQuality.isEmpty() ? QStringLiteral("") : record.ppkQuality);
+    query.addBindValue(variantOf(record.ppkHStdM));
+    query.addBindValue(variantOf(record.ppkVStdM));
+    query.addBindValue(variantOf(record.ppkArRatio));
+    query.addBindValue(variantOf(record.ppkBaselineKm));
+    query.addBindValue(record.ppkBaseName.isEmpty() ? QStringLiteral("") : record.ppkBaseName);
 
     if (!query.exec()) {
         if (error) *error = query.lastError().text();
@@ -311,6 +334,34 @@ int PointDatabase::removeProject(const QString& project, QString* error) {
 }
 
 //================================================================================
+bool PointDatabase::updatePpkResult(const PointRecord& record, QString* error) {
+    if (record.id < 0) {
+        if (error) *error = QStringLiteral("Invalid point ID.");
+        return false;
+    }
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral(
+            "UPDATE points SET ppk_lat = ?, ppk_lon = ?, ppk_alt = ?, ppk_quality = ?, "
+            "ppk_h_std_m = ?, ppk_v_std_m = ?, ppk_ar_ratio = ?, ppk_baseline_km = ?, ppk_base_name = ? "
+            "WHERE id = ?"));
+    query.addBindValue(variantOf(record.ppkLat));
+    query.addBindValue(variantOf(record.ppkLon));
+    query.addBindValue(variantOf(record.ppkAlt));
+    query.addBindValue(record.ppkQuality.isEmpty() ? QStringLiteral("") : record.ppkQuality);
+    query.addBindValue(variantOf(record.ppkHStdM));
+    query.addBindValue(variantOf(record.ppkVStdM));
+    query.addBindValue(variantOf(record.ppkArRatio));
+    query.addBindValue(variantOf(record.ppkBaselineKm));
+    query.addBindValue(record.ppkBaseName.isEmpty() ? QStringLiteral("") : record.ppkBaseName);
+    query.addBindValue(record.id);
+    if (!query.exec()) {
+        if (error) *error = query.lastError().text();
+        return false;
+    }
+    return query.numRowsAffected() > 0;
+}
+
+//================================================================================
 QString PointDatabase::defaultPath() {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/points.db");
 }
@@ -320,7 +371,8 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
     QStringList lines;
     lines << QStringLiteral(
             "id,project,name,timestamp_utc,method,lat,lon,alt,gps_lat,gps_lon,gps_alt,distance_m,"
-            "h_acc_m,v_acc_m,gps_type,sats_used,sats_in_view,hdop,pdop,avg_h_std_m,avg_v_std_m,ppk_file");
+            "h_acc_m,v_acc_m,gps_type,sats_used,sats_in_view,hdop,pdop,avg_h_std_m,avg_v_std_m,ppk_file,"
+            "ppk_lat,ppk_lon,ppk_alt,ppk_quality,ppk_h_std_m,ppk_v_std_m,ppk_ar_ratio,ppk_baseline_km,ppk_base_name");
 
     for (const PointRecord& r : records) {
         QStringList cells;
@@ -345,7 +397,16 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
               << csvNumber(r.pdop, 2)
               << csvNumber(r.avgHStdM, 3)
               << csvNumber(r.avgVStdM, 3)
-              << csvEscape(r.ppkFile);
+              << csvEscape(r.ppkFile)
+              << csvNumber(r.ppkLat, 8)
+              << csvNumber(r.ppkLon, 8)
+              << csvNumber(r.ppkAlt, 3)
+              << csvEscape(r.ppkQuality)
+              << csvNumber(r.ppkHStdM, 4)
+              << csvNumber(r.ppkVStdM, 4)
+              << csvNumber(r.ppkArRatio, 1)
+              << csvNumber(r.ppkBaselineKm, 2)
+              << csvEscape(r.ppkBaseName);
         lines << cells.join(QLatin1Char(','));
     }
     return lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n");

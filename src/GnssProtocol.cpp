@@ -29,6 +29,9 @@ struct Parsed {
     std::optional<GnssFix> fix;
     std::optional<GnssAveragingStatus> averaging;
     bool binaryFrame = false;
+    std::optional<GnssRfStatus> rfStatus;
+    bool updatesJamming = false;
+    bool updatesSpoofing = false;
 };
 
 //--------------------------------------------------------------------------------
@@ -217,8 +220,15 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         if (const auto pdop = parseDouble(fields[15])) telemetry.pdop = *pdop;
         if (const auto hdop = parseDouble(fields[16])) telemetry.hdop = *hdop;
     } else if (sentence == "GSV" && fields.size() >= 4) {
-        // $xxGSV,numMsg,msgNum,numSV,...
-        if (const auto inView = parseInt(fields[3])) telemetry.satellitesInView = *inView;
+        // $xxGSV,numMsg,msgNum,numSV,...  One set per constellation (talker = first two chars).
+        if (!telemetry.hasBinarySatsInView) {
+            if (const auto inView = parseInt(fields[3])) {
+                telemetry.gsvInViewByTalker[address.substr(0, 2)] = *inView;
+                int total = 0;
+                for (const auto& entry : telemetry.gsvInViewByTalker) total += entry.second;
+                telemetry.satellitesInView = total;
+            }
+        }
     } else if (sentence == "GST" && fields.size() >= 9) {
         // $xxGST,time,rangeRms,stdMajor,stdMinor,orient,stdLat,stdLon,stdAlt
         const auto latStd = parseDouble(fields[6]);
@@ -311,6 +321,10 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         fix.lat = readI32(payload + 8) * 1e-7;
         fix.altitudeMsl = readI32(payload + 16) / 1000.0;
         parsed.fix = fix;
+    } else if (messageClass == 0x01 && messageId == 0x35 && length >= 8) {
+        // NAV-SAT: iTOW@0, version@4, numSvs@5 (total satellites in view across all constellations)
+        telemetry.satellitesInView = payload[5];
+        telemetry.hasBinarySatsInView = true;
     } else if (messageClass == 0x01 && messageId == 0x3B && length >= 40) {
         // NAV-SVIN: dur@8 (s), meanX/Y/Z@12/16/20 (cm), meanXHP/YHP/ZHP@24/25/26 (0.1 mm),
         // meanAcc@28 (0.1 mm), obs@32, valid@36, active@37
@@ -334,6 +348,26 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             status.hasPosition = g.valid;
         }
         parsed.averaging = status;
+    } else if (messageClass == 0x01 && messageId == 0x03 && length >= 16) {
+        // NAV-STATUS: flags2@7, bits 4..3 = spoofDetState (2 = indicated, 3 = multiple)
+        const std::uint8_t spoofState = (payload[7] >> 3) & 0x03;
+        GnssRfStatus rf;
+        rf.spoofingDetected = (spoofState == 2 || spoofState == 3);
+        if (rf.spoofingDetected) {
+            rf.detail = (spoofState == 3) ? "u-blox: multiple spoofing indications" : "u-blox: spoofing indicated";
+        }
+        parsed.rfStatus = rf;
+        parsed.updatesSpoofing = true;
+    } else if (messageClass == 0x0A && messageId == 0x09 && length >= 60) {
+        // MON-HW: flags@22, bits 3..2 = jammingState (2 = warning, 3 = critical)
+        const std::uint8_t jamState = (payload[22] >> 2) & 0x03;
+        GnssRfStatus rf;
+        rf.jammingDetected = (jamState == 2 || jamState == 3);
+        if (rf.jammingDetected) {
+            rf.detail = (jamState == 3) ? "u-blox: critical jamming" : "u-blox: jamming warning";
+        }
+        parsed.rfStatus = rf;
+        parsed.updatesJamming = true;
     }
     return parsed;
 }
@@ -359,8 +393,8 @@ Parsed parseSbf(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
 
     if (blockId == 4007 && length >= 94) {
         // PVTGeodetic: Mode@14, Error@15, Lat@16 (rad), Lon@24 (rad), Height@32 (double),
-        // Undulation@40 (float), NrSV@66 (uint8), HAccuracy@90 (cm), VAccuracy@92 (cm)
-        if (p[66] != 255) telemetry.satellitesUsed = p[66];
+        // Undulation@40 (float), NrSV@74 (uint8), HAccuracy@90 (cm), VAccuracy@92 (cm)
+        if (p[74] != 255) telemetry.satellitesUsed = p[74];
         const std::uint16_t hAccCm = readU16(p + 90);
         const std::uint16_t vAccCm = readU16(p + 92);
         if (hAccCm != 65535) telemetry.horizontalAccuracyMeters = hAccCm / 100.0;
@@ -376,6 +410,38 @@ Parsed parseSbf(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.altitudeMsl = readF64(p + 32) - readF32(p + 40);
             parsed.fix = fix;
         }
+    } else if (blockId == 4001 && length >= 24) {
+        // DOP (4001): NrSV@14 (u1), PDOP@16 (u2, 0.01), TDOP@18, HDOP@20 (u2, 0.01)
+        const std::uint16_t pdop = readU16(p + 16);
+        const std::uint16_t hdop = readU16(p + 20);
+        if (pdop != 0) telemetry.pdop = pdop * 0.01;
+        if (hdop != 0) telemetry.hdop = hdop * 0.01;
+    } else if (blockId == 4012 && length >= 16) {
+        // SatVisibility (4012): TOW@8, WNc@12, N@14 (satellites in view), SBLength@15, sub-blocks from @16
+        telemetry.satellitesInView = p[14];
+    } else if (blockId == 4092 && length >= 20) {
+        // RFStatus (4092): N@14, SBLength@15, Flags@16 (bit 0 = spoofing/authentic failure),
+        // followed by N RFBand sub-blocks (Info@6, bit 11 = mitigation/interference active).
+        const std::uint8_t nBands = p[14];
+        const std::uint8_t sbLen = p[15];
+        const std::uint8_t flags = p[16];
+        GnssRfStatus rf;
+        rf.spoofingDetected = (flags & 0x01) != 0;
+        if (sbLen >= 8) {
+            for (std::uint8_t i = 0; i < nBands; ++i) {
+                const std::size_t off = 20 + static_cast<std::size_t>(i) * sbLen;
+                if (off + 8 > length) break;
+                const std::uint16_t info = readU16(p + off + 6);
+                if ((info & 0x0800u) != 0) {
+                    rf.jammingDetected = true;
+                }
+            }
+        }
+        if (rf.spoofingDetected) rf.detail = "Septentrio: spoofing detected";
+        else if (rf.jammingDetected) rf.detail = "Septentrio: RF interference/jamming";
+        parsed.rfStatus = rf;
+        parsed.updatesJamming = true;
+        parsed.updatesSpoofing = true;
     }
     return parsed;
 }
@@ -431,6 +497,19 @@ Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.altitudeMsl = readF64(payload + 24);
             parsed.fix = fix;
         }
+    } else if (messageId == 93 && messageLength >= 44) {
+        // RXSTATUSB (93): rxstat@4 (bit 15 = jamming/interference), aux3stat@36 (bits 0..1 = spoofing on OEM7)
+        const std::uint8_t* payload = p + headerLength;
+        const std::uint32_t rxstat = readU32(payload + 4);
+        const std::uint32_t aux3stat = readU32(payload + 36);
+        GnssRfStatus rf;
+        rf.jammingDetected = (rxstat & (1u << 15)) != 0;
+        rf.spoofingDetected = (aux3stat & 0x03u) != 0;
+        if (rf.spoofingDetected) rf.detail = "NovAtel: spoofing detected";
+        else if (rf.jammingDetected) rf.detail = "NovAtel: RF jamming detected";
+        parsed.rfStatus = rf;
+        parsed.updatesJamming = true;
+        parsed.updatesSpoofing = true;
     }
     return parsed;
 }
@@ -556,6 +635,8 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
     std::size_t pos = 0;
     while (pos < m_buffer.size()) {
         if (const auto prompt = matchSeptentrioPrompt(m_buffer.data() + pos, m_buffer.size() - pos)) {
+            ++found;
+            ++m_validFrames;
             recordProtocol(GnssProtocol::Sbf);
             if (m_onPrompt) {
                 m_onPrompt(*prompt);
@@ -581,6 +662,16 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
         }
         if (parsed.fix && m_onFix) m_onFix(*parsed.fix);
         if (parsed.averaging && m_onAveraging) m_onAveraging(*parsed.averaging);
+        if (parsed.rfStatus) {
+            if (parsed.updatesJamming) m_rfStatus.jammingDetected = parsed.rfStatus->jammingDetected;
+            if (parsed.updatesSpoofing) m_rfStatus.spoofingDetected = parsed.rfStatus->spoofingDetected;
+            if (!parsed.rfStatus->detail.empty()) {
+                m_rfStatus.detail = parsed.rfStatus->detail;
+            } else if (!m_rfStatus.spoofingDetected && !m_rfStatus.jammingDetected) {
+                m_rfStatus.detail.clear();
+            }
+            if (m_onRfStatus) m_onRfStatus(m_rfStatus);
+        }
     }
 
     m_buffer.erase(m_buffer.begin(), m_buffer.begin() + static_cast<std::ptrdiff_t>(pos));
@@ -598,6 +689,7 @@ void GnssStreamParser::reset() {
     m_validFrames = 0;
     m_primaryProtocol = GnssProtocol::None;
     m_telemetry = GnssFix{};
+    m_rfStatus = GnssRfStatus{};
 }
 
 namespace GnssCmd {
@@ -628,12 +720,101 @@ std::vector<std::vector<std::uint8_t>> enableFixCommands(GnssProtocol protocol,
                                                          const std::string& septentrioPort) {
     switch (protocol) {
         case GnssProtocol::Ubx:
-            return {ubxCfgMsg(0x01, 0x07, 1)};  // UBX-NAV-PVT @ 1 Hz on current port
+            return {
+                ubxCfgMsg(0x01, 0x07, 1),  // UBX-NAV-PVT @ 1 Hz
+                ubxCfgMsg(0x01, 0x35, 1),  // UBX-NAV-SAT @ 1 Hz (total satellites in view)
+                ubxCfgMsg(0x01, 0x03, 1),  // UBX-NAV-STATUS @ 1 Hz (spoofing detector)
+                ubxCfgMsg(0x0A, 0x09, 1),  // UBX-MON-HW @ 1 Hz (jamming detector)
+            };
         case GnssProtocol::NovatelBinary:
-            return {asciiCommand("LOG BESTPOSB ONTIME 1\r\n")};
+            return {
+                asciiCommand("LOG BESTPOSB ONTIME 1\r\n"),
+                asciiCommand("LOG RXSTATUSB ONTIME 1\r\n"),
+            };
         case GnssProtocol::Sbf: {
             const std::string port = septentrioPort.empty() ? "USB1" : septentrioPort;
-            return {asciiCommand("setSBFOutput,Stream1," + port + ",PVTGeodetic,sec1\r\n")};
+            return {asciiCommand("setSBFOutput,Stream1," + port + ",PVTGeodetic+DOP+RFStatus+SatVisibility,sec1\r\n")};
+        }
+        default:
+            return {};
+    }
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> forceEnableFixCommands(GnssProtocol protocol,
+                                                              const std::string& septentrioPort) {
+    if (protocol == GnssProtocol::Sbf) {
+        const std::string port = septentrioPort.empty() ? "USB1" : septentrioPort;
+        return {
+            asciiCommand("setDataInOut," + port + ",CMD,SBF\r\n"),
+            asciiCommand("setSBFOutput,Stream1," + port + ",PVTGeodetic+DOP+RFStatus+SatVisibility,sec1\r\n"),
+        };
+    }
+    return enableFixCommands(protocol, septentrioPort);
+}
+
+//================================================================================
+std::vector<std::vector<std::uint8_t>> timeAndPositionSeedCommands(
+        GnssProtocol protocol, int year, int month, int day, int hour, int minute, int second,
+        double latDeg, double lonDeg, double altMeters) {
+    switch (protocol) {
+        case GnssProtocol::Ubx: {
+            // UBX-MGA-INI-TIME_UTC (0x13 0x40, type 0x10)
+            std::vector<std::uint8_t> timePayload(24, 0);
+            timePayload[0] = 0x10;
+            timePayload[1] = 0x00;
+            timePayload[2] = 0x00;
+            timePayload[3] = 0x80;  // unknown leap seconds
+            timePayload[4] = static_cast<std::uint8_t>(year & 0xFF);
+            timePayload[5] = static_cast<std::uint8_t>((year >> 8) & 0xFF);
+            timePayload[6] = static_cast<std::uint8_t>(month);
+            timePayload[7] = static_cast<std::uint8_t>(day);
+            timePayload[8] = static_cast<std::uint8_t>(hour);
+            timePayload[9] = static_cast<std::uint8_t>(minute);
+            timePayload[10] = static_cast<std::uint8_t>(second);
+            timePayload[16] = 2;  // +/- 2 s accuracy
+
+            // UBX-MGA-INI-POS_LLH (0x13 0x40, type 0x01)
+            std::vector<std::uint8_t> posPayload(20, 0);
+            posPayload[0] = 0x01;
+            const auto putI32 = [](std::vector<std::uint8_t>& buf, std::size_t off, std::int32_t v) {
+                putU32(buf, off, static_cast<std::uint32_t>(v));
+            };
+            putI32(posPayload, 4, static_cast<std::int32_t>(std::llround(latDeg * 1e7)));
+            putI32(posPayload, 8, static_cast<std::int32_t>(std::llround(lonDeg * 1e7)));
+            putI32(posPayload, 12, static_cast<std::int32_t>(std::llround(altMeters * 100.0)));
+            putU32(posPayload, 16, 5000000u);  // 50 km accuracy in cm
+            return {ubxFrame(0x13, 0x40, timePayload), ubxFrame(0x13, 0x40, posPayload)};
+        }
+        case GnssProtocol::NovatelBinary: {
+            // Convert UTC calendar date to GPS week & seconds of week (GPS epoch: 1980-01-06 00:00:00, +18s leap).
+            const auto daysFromCivil = [](int y, int m, int d) -> std::int64_t {
+                y -= (m <= 2);
+                const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+                const std::uint64_t yoe = static_cast<std::uint64_t>(y - era * 400);
+                const std::uint64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+                const std::uint64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+                return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+            };
+            const std::int64_t gpsEpochDays = daysFromCivil(1980, 1, 6);
+            const std::int64_t days = daysFromCivil(year, month, day) - gpsEpochDays;
+            const std::int64_t totalSec = days * 86400 + hour * 3600 + minute * 60 + second + 18;
+            const std::int64_t gpsWeek = totalSec / 604800;
+            const std::int64_t sow = totalSec % 604800;
+
+            std::ostringstream timeCmd;
+            timeCmd << "SETAPPROXTIME " << gpsWeek << " " << sow << "\r\n";
+            std::ostringstream posCmd;
+            posCmd << std::fixed << std::setprecision(6)
+                   << "SETAPPROXPOS " << latDeg << " " << lonDeg << " " << std::setprecision(2) << altMeters << "\r\n";
+            return {asciiCommand(timeCmd.str()), asciiCommand(posCmd.str())};
+        }
+        case GnssProtocol::Sbf: {
+            std::ostringstream posCmd;
+            posCmd << std::fixed << std::setprecision(6)
+                   << "setInitialPosition,Geodetic," << latDeg << "," << lonDeg << ","
+                   << std::setprecision(2) << altMeters << "\r\n";
+            return {asciiCommand(posCmd.str())};
         }
         default:
             return {};

@@ -1,5 +1,6 @@
 #include "SerialGpsReader.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QMetaObject>
 #include <QSocketNotifier>
@@ -119,9 +120,15 @@ QString protocolDisplayName(GnssProtocol protocol, const QString& devicePath) {
 SerialGpsReader::SerialGpsReader(QObject* parent)
     : QObject(parent),
       m_dwellTimer(new QTimer(this)),
+      m_fixWatchdogTimer(new QTimer(this)),
       m_parser([this](const GnssFix& fix) {
+          m_fixReceivedSinceLock = true;
+          m_fixWatchdogTimer->stop();
           emit positionUpdated(fix.lat, fix.lon, fix.altitudeMsl, fix.horizontalAccuracyMeters);
       }) {
+    m_fixWatchdogTimer->setSingleShot(true);
+    m_fixWatchdogTimer->setInterval(5000);
+    connect(m_fixWatchdogTimer, &QTimer::timeout, this, &SerialGpsReader::onFixWatchdogTimeout);
     m_parser.setAveragingHandler([this](const GnssAveragingStatus& status) {
         emit averagingStatusUpdated(status);
     });
@@ -133,6 +140,15 @@ SerialGpsReader::SerialGpsReader(QObject* parent)
         if (m_septentrioPort != qport) {
             m_septentrioPort = qport;
             emit septentrioPortDetected(qport);
+        }
+    });
+    m_parser.setRfStatusHandler([this](const GnssRfStatus& rf) {
+        emitHudInfo();
+        if (rf.spoofingDetected) {
+            const QString detail = rf.detail.empty()
+                    ? tr("GNSS spoofing detected by receiver")
+                    : QString::fromStdString(rf.detail);
+            emit spoofingDetected(detail);
         }
     });
     m_dwellTimer->setSingleShot(true);
@@ -257,7 +273,9 @@ bool SerialGpsReader::start(const GpsConfig& config) {
     m_devicePath = config.devicePath;
     m_autoBaud = config.autoBaud;
     m_locked = false;
+    m_fixReceivedSinceLock = false;
     m_nativeFixesRequested = false;
+    if (m_fixWatchdogTimer) m_fixWatchdogTimer->stop();
     m_sweep = m_autoBaud ? GpsConfig::baudSearchSequence() : std::vector<int>{config.baudRate};
     m_sweepIndex = 0;
 
@@ -349,7 +367,9 @@ void SerialGpsReader::stop() {
     }
 #endif
     m_locked = false;
+    m_fixReceivedSinceLock = false;
     m_nativeFixesRequested = false;
+    if (m_fixWatchdogTimer) m_fixWatchdogTimer->stop();
     m_parser.reset();
 }
 
@@ -365,6 +385,10 @@ bool SerialGpsReader::tryBaudRate(int baudRate) {
 
     if (m_autoBaud) {
         emit statusChanged(tr("Trying %1 baud...").arg(baudRate));
+        // Probe silently-configured receivers (e.g. Septentrio USB1/USB2, NovAtel, u-blox).
+        for (const auto& cmd : GnssCmd::probeCommands()) {
+            write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+        }
         m_dwellTimer->start();
         emitHudInfo();
     } else {
@@ -383,6 +407,10 @@ bool SerialGpsReader::tryBaudRate(int baudRate) {
 
     if (m_autoBaud) {
         emit statusChanged(tr("Trying %1 baud...").arg(baudRate));
+        // Probe silently-configured receivers (e.g. Septentrio USB1/USB2, NovAtel, u-blox).
+        for (const auto& cmd : GnssCmd::probeCommands()) {
+            write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+        }
         m_dwellTimer->start();
         emitHudInfo();
     } else {
@@ -421,7 +449,22 @@ void SerialGpsReader::lockBaudRate() {
         }
     }
     maybeEnableNativeFixes();
+    if (!m_fixReceivedSinceLock) {
+        m_fixWatchdogTimer->start();
+    }
     emitHudInfo();
+}
+
+//================================================================================
+void SerialGpsReader::onFixWatchdogTimeout() {
+    if (!m_locked || m_fixReceivedSinceLock) return;
+    const GnssProtocol proto = primaryProtocol();
+    if (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary && proto != GnssProtocol::Sbf) {
+        return;
+    }
+    for (const auto& cmd : GnssCmd::forceEnableFixCommands(proto, detectedSeptentrioPort().toStdString())) {
+        write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+    }
 }
 
 //================================================================================
@@ -439,6 +482,24 @@ void SerialGpsReader::maybeEnableNativeFixes() {
     for (const auto& cmd : GnssCmd::enableFixCommands(proto, detectedSeptentrioPort().toStdString())) {
         write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
     }
+    if (m_hasApproxPos) {
+        const QDateTime utc = QDateTime::currentDateTimeUtc();
+        const QDate d = utc.date();
+        const QTime t = utc.time();
+        for (const auto& cmd : GnssCmd::timeAndPositionSeedCommands(
+                     proto, d.year(), d.month(), d.day(), t.hour(), t.minute(), t.second(),
+                     m_approxLat, m_approxLon, m_approxAlt)) {
+            write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+        }
+    }
+}
+
+//================================================================================
+void SerialGpsReader::setApproximatePosition(double latDeg, double lonDeg, double altMeters) {
+    m_hasApproxPos = true;
+    m_approxLat = latDeg;
+    m_approxLon = lonDeg;
+    m_approxAlt = altMeters;
 }
 
 //================================================================================
@@ -457,13 +518,18 @@ void SerialGpsReader::emitHudInfo() {
     info.satellitesInView = t.satellitesInView;
     info.hdop = t.hdop;
     info.pdop = t.pdop;
+    const GnssRfStatus& rf = m_parser.latestRfStatus();
+    info.jammingDetected = rf.jammingDetected;
+    info.spoofingDetected = rf.spoofingDetected;
+    info.rfWarningText = QString::fromStdString(rf.detail);
     emit hudInfoChanged(info);
 }
 
 //================================================================================
 void SerialGpsReader::feedChunk(const std::uint8_t* data, std::size_t size) {
     const int frames = m_parser.feed(data, size);
-    if (m_autoBaud && !m_locked && m_parser.validFrameCount() >= kFramesToLockEarly) {
+    if (m_autoBaud && !m_locked &&
+        (m_parser.validFrameCount() >= kFramesToLockEarly || !m_septentrioPort.isEmpty())) {
         lockBaudRate();
     } else {
         if (m_locked && !m_nativeFixesRequested) {

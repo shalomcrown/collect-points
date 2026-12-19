@@ -49,6 +49,41 @@ bool LocalPointAverager::hasStabilityWindow() const {
 }
 
 //================================================================================
+bool LocalPointAverager::isStationaryJump(double latDeg, double lonDeg, double altMeters,
+                                          double maxHorizontalJumpM, double maxVerticalJumpM) const {
+    if (m_samples.size() < 5) {
+        return false;
+    }
+    const GeoCoord mean = meanGeodetic();
+    if (!mean.valid) {
+        return false;
+    }
+    const double n = static_cast<double>(m_samples.size());
+    const EcefCoord meanEcef{m_sum.x / n, m_sum.y / n, m_sum.z / n};
+    const bool finiteAlt = std::isfinite(altMeters);
+    const EcefCoord p = Geo::geodeticToEcef(latDeg, lonDeg, finiteAlt ? altMeters : (std::isfinite(mean.alt) ? mean.alt : 0.0));
+    const double dx = p.x - meanEcef.x;
+    const double dy = p.y - meanEcef.y;
+    const double dz = p.z - meanEcef.z;
+
+    const double lat = mean.lat * std::numbers::pi / 180.0;
+    const double lon = mean.lon * std::numbers::pi / 180.0;
+    const double sinLat = std::sin(lat), cosLat = std::cos(lat);
+    const double sinLon = std::sin(lon), cosLon = std::cos(lon);
+    const double east = -sinLon * dx + cosLon * dy;
+    const double north = -sinLat * cosLon * dx - sinLat * sinLon * dy + cosLat * dz;
+    const double up = cosLat * cosLon * dx + cosLat * sinLon * dy + sinLat * dz;
+
+    if (std::hypot(east, north) > maxHorizontalJumpM) {
+        return true;
+    }
+    if (m_hasAltitude && finiteAlt && std::abs(up) > maxVerticalJumpM) {
+        return true;
+    }
+    return false;
+}
+
+//================================================================================
 std::optional<double> LocalPointAverager::horizontalStdM() const {
     if (m_samples.size() < 2) {
         return std::nullopt;

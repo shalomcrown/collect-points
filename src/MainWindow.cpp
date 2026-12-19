@@ -6,6 +6,7 @@
 #include "OpenProjectDialog.h"
 #include "OverlayIcons.h"
 #include "PpkFinishDialog.h"
+#include "PpkProcessDialog.h"
 #include "SavedPointsDialog.h"
 #include "TileSourceDialog.h"
 #include "point_collector_version.h"
@@ -172,6 +173,7 @@ void MainWindow::setupMenus() {
     m_androidMenu->addSeparator();
     m_androidMenu->addAction(QStringLiteral("Add Map Point..."), this, &MainWindow::addMapPointAtCenter);
     m_androidMenu->addAction(QStringLiteral("Saved Points..."), this, &MainWindow::openSavedPoints);
+    m_androidMenu->addAction(QStringLiteral("Process PPK..."), this, &MainWindow::openPpkProcessDialog);
     m_androidMenu->addAction(QStringLiteral("Open Project..."), this, &MainWindow::openProjectDialog);
     m_androidMenu->addSeparator();
     m_androidMenu->addAction(QStringLiteral("About"), this, &MainWindow::showAboutDialog);
@@ -190,6 +192,7 @@ void MainWindow::setupMenus() {
     mapMenu->addSeparator();
     mapMenu->addAction(QStringLiteral("Add &Map Point..."), this, &MainWindow::addMapPointAtCenter);
     mapMenu->addAction(QStringLiteral("&Saved Points..."), this, &MainWindow::openSavedPoints);
+    mapMenu->addAction(QStringLiteral("Process &PPK..."), this, &MainWindow::openPpkProcessDialog);
     mapMenu->addAction(QStringLiteral("Open &Project..."), this, &MainWindow::openProjectDialog);
 
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
@@ -374,6 +377,8 @@ void MainWindow::applyGpsConfig(const GpsConfig& config) {
     onGpsHudChanged(GpsHudInfo{});
 
     if (config.source == GpsConfig::Source::ExternalSerial) {
+        const GeoCoord seedPos = m_lastGpsPosition.valid ? m_lastGpsPosition : m_map->center();
+        m_serialGps.setApproximatePosition(seedPos.lat, seedPos.lon, std::isfinite(seedPos.alt) ? seedPos.alt : 0.0);
         if (!m_serialGps.start(config)) {
             QMessageBox::warning(this, QStringLiteral("Configure GPS"), m_lastGpsStatus);
         }
@@ -481,6 +486,8 @@ void MainWindow::startBackgroundCollection(const CollectionOptions& options) {
             this, &MainWindow::onCollectionCompleted, Qt::QueuedConnection);
     connect(m_collectionJob, &PointCollectionJob::cancelled,
             this, &MainWindow::onCollectionCancelled, Qt::QueuedConnection);
+    connect(m_collectionJob, &PointCollectionJob::aborted,
+            this, &MainWindow::onCollectionAborted, Qt::QueuedConnection);
 
     QString error;
     if (!m_collectionJob->start(&error)) {
@@ -534,6 +541,21 @@ void MainWindow::onCollectionCancelled() {
 }
 
 //================================================================================
+void MainWindow::onCollectionAborted(const QString& reason) {
+    m_collectionBanner->hide();
+    QTimer::singleShot(0, this, &MainWindow::layoutOverlayControls);
+    if (m_collectionJob) {
+        m_collectionJob->disconnect(this);
+        m_collectionJob->deleteLater();
+        m_collectionJob = nullptr;
+    }
+    QMessageBox::critical(
+            this, QStringLiteral("GNSS Spoofing Detected"),
+            QStringLiteral("Point averaging was stopped and discarded because GNSS spoofing was detected:\n\n%1")
+                    .arg(reason));
+}
+
+//================================================================================
 void MainWindow::openSavedPoints() {
     if (!m_points.isOpen()) {
         QMessageBox::warning(this, QStringLiteral("Saved Points"),
@@ -543,6 +565,20 @@ void MainWindow::openSavedPoints() {
     SavedPointsDialog dialog(m_points, m_activeProject, this);
     dialog.exec();
     refreshSavedPointMarkers();
+}
+
+//================================================================================
+void MainWindow::openPpkProcessDialog() {
+    if (!m_points.isOpen()) {
+        QMessageBox::warning(this, QStringLiteral("Process PPK"),
+                             QStringLiteral("The points database is not open."));
+        return;
+    }
+    PpkProcessDialog dialog(m_points, m_activeProject, this);
+    dialog.exec();
+    if (dialog.resultsApplied()) {
+        refreshSavedPointMarkers();
+    }
 }
 
 //================================================================================
