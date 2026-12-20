@@ -13,6 +13,19 @@ Built with Qt 6 and C++20.
 - GPS source selection:
   - **Internal device**: Qt Positioning (Android location, desktop platform location).
   - **External serial device** (Linux and Android): NMEA 0183, u-blox UBX, Septentrio SBF, and NovAtel binary, with optional automatic baud-rate detection.
+  - **A-GPS / Ephemeris upload**: sends u-blox MGA-INI time/position seed frames and optional AssistNow Online ephemeris to a connected u-blox receiver.
+- Point collection methods:
+  - **Map coordinates** (`+` reticle) and **current GPS coordinates**.
+  - **Local averaging** and **device averaging**, recording final horizontal and vertical standard deviations.
+  - **PPK raw observation recording** from external GNSS receivers.
+- **Projects**: organize points into named projects, switch between projects, or delete a project and its points.
+- **Local PPK post-processing**:
+  - In-process RTKLIB static/combined post-processing for raw receiver logs and RINEX files.
+  - Built-in RINEX conversion and Hatanaka (CRINEX `.crx` / `.??d`) decompression.
+  - Base station data from local files or public CORS downloads (NOAA CORS, IGS / BKG Data Center).
+  - Interactive CORS station picker showing stations on the map with coverage circles and a distance-sorted table.
+- Local SQLite database (`points.db`) with saved-points viewer, deletion, and CSV export (including averaging SD and PPK results).
+- **Keep Screen On** toggle on Android.
 
 ## Using the app
 
@@ -30,12 +43,28 @@ The Map Point dialog asks for a name (default `PT-NNN`) and shows the map coordi
 
 Choose how to save the point:
 
-- **Use map coordinates**: saves the `+` position.
-- **Use current coordinates**: saves the GPS position.
+- **Use map coordinates**: saves the `+` position (GPS fields are left empty).
+- **Use current coordinates**: saves the current GPS position.
+- **Local averaging / Device averaging**: averages fixes over time and stores the final horizontal and vertical standard deviations.
+- **PPK recording**: records raw GNSS observations to a local file for post-processing.
 
-Each point stores the GPS details that were available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP.
+Each GPS-based point stores the telemetry available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP.
 
 Points are kept in a local SQLite database (`points.db` in the app data folder). Saved points appear on the map with their names. **Saved Points…** (in the Map menu, or the menu on Android) lists them newest first. Select points to delete them, or choose **Export CSV…**. On desktop, export opens a save dialog. On Android, export opens the system share sheet.
+
+### Projects
+
+Open **Map → Open Project…** (desktop) or **Open Project…** from the menu on Android to create a project, switch the active project, or delete a project along with its points.
+
+### PPK post-processing
+
+Open **Map → Process PPK…** (desktop) or **Process PPK…** from the menu on Android:
+
+1. Filter by project and check the points with raw PPK recordings to process.
+2. Choose a base station source:
+   - **Local Base File(s)**: select observation files (`.obs`, `.rnx`, `.??o`, `.crx`, `.??d`, `.ubx`, `.sbf`, `.gps`) and optional navigation files, with optional base position override.
+   - **Public CORS Source**: choose a provider (NOAA CORS or IGS / BKG Data Center) and enter a 4-character station ID, or click **Select on Map…** to pick a station from the map with coverage circles and a distance-sorted table.
+3. Run the solver and click **Apply** to store the PPK coordinates, quality (`FIX`, `FLOAT`, `SINGLE`), horizontal/vertical SD, AR ratio, baseline length, and base name on each point.
 
 ### Tile sources
 
@@ -52,6 +81,8 @@ Open **Map → Configure GPS…** (desktop) or the menu on Android.
 - **Detect baud rate automatically**: tries 921600 down to 4800, then back up, and locks onto the first rate that gives valid frames. Turn it off to use the rate under **Baud rate**.
 
 The settings are saved and reused on the next start.
+
+To speed up cold starts on a u-blox receiver, use **Upload A-GPS / Ephemeris** from the menu.
 
 On Linux the user running the app needs read and write access to the serial port. On most distributions that means membership of the `dialout` group (`sudo usermod -aG dialout $USER`, then log out and back in).
 
@@ -104,7 +135,7 @@ The Android build bundles OpenSSL 3 so HTTPS tile servers work. It is built once
 ./scripts/run-tests.sh
 ```
 
-The unit tests cover geographic math, zoom behaviour, tile sources, overlay icons, the GNSS protocol parsers, GPS configuration, map point rules, and the points database and CSV export.
+The unit tests cover geographic math, zoom behaviour, tile sources, overlay icons, the GNSS protocol parsers, GPS configuration, map point rules, the points database and CSV export, PPK post-processing, CORS downloads and station catalogs, and Hatanaka decoding.
 
 The serial-port test runs against a real receiver only when you point it at one:
 
@@ -118,11 +149,14 @@ POINT_COLLECTOR_GPS_DEVICE=/dev/ttyUSB0 POINT_COLLECTOR_GPS_BAUD=4800 \
 ## Project layout
 
 - `src/`: application code.
-  - `MapWidget`, `GeoCoord`, `TileCache`, `TileSource`: map rendering and tiles.
+  - `MapWidget`, `GeoCoord`, `TileCache`, `TileSource`, `OverlayIcons`: map rendering, tiles, and overlays.
   - `LocalGpsService`: internal device GPS through Qt Positioning.
   - `GnssProtocol`: NMEA, UBX, SBF, and NovAtel frame parsing.
   - `SerialGpsReader`: serial port reading and baud-rate detection (Linux `termios`, Android `UsbManager`).
-  - `GpsConfig`, `GpsConfigDialog`: GPS settings and their dialog.
+  - `GpsConfig`, `GpsConfigDialog`, `AgpsUploader`: GPS settings and u-blox A-GPS upload.
+  - `MapPoint`, `MapPointDialog`, `PointCollectionJob`, `LocalPointAverager`, `PointDatabase`, `SavedPointsDialog`, `OpenProjectDialog`: point collection, averaging, projects, SQLite storage, and CSV export.
+  - `RinexConverter`, `PpkProcessor`, `PpkProcessDialog`, `PpkFinishDialog`: RINEX conversion and local RTKLIB PPK post-processing.
+  - `CorsDownloader`, `CorsStationDialog`, `HatanakaDecoder`, `src/hatanaka/`: public CORS downloads, station picker, and CRINEX decompression.
 - `tests/`: GoogleTest unit tests.
 - `scripts/`: build and environment helpers.
 - `android/`: Android manifest and resources.

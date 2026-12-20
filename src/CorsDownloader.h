@@ -95,6 +95,7 @@ private:
     QNetworkAccessManager* m_nam = nullptr;
     QString m_outputDir;
     QList<PendingItem> m_queue;
+    QStringList m_failures;  // one line per failed download, decode, or write
     CorsDownloadResult m_result;
     bool m_cancelled = false;
 };

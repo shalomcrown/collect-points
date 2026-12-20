@@ -32,6 +32,32 @@ bool isGzipData(const QByteArray& data) {
            static_cast<unsigned char>(data[1]) == 0x8b;
 }
 
+//================================================================================
+// One line per failed download, with the URL and the HTTP status when there is one.
+QString describeDownloadFailure(const QUrl& url, bool isNav, int httpStatus, const QString& detail) {
+    const QString kind = isNav ? QStringLiteral("navigation") : QStringLiteral("observation");
+    if (httpStatus == 404) {
+        return QStringLiteral("HTTP 404 (not found) for %1 file %2. The file may not be published yet, "
+                              "or the station has no data for that day.")
+                .arg(kind, url.toString());
+    }
+    const QString reason = httpStatus > 0 ? QStringLiteral("HTTP %1").arg(httpStatus) : detail;
+    return QStringLiteral("Could not download %1 file %2: %3").arg(kind, url.toString(), reason);
+}
+
+//================================================================================
+QString summarizeFailures(const QStringList& failures) {
+    if (failures.isEmpty()) {
+        return QStringLiteral("No base observation files could be downloaded for that station/time.");
+    }
+    constexpr int kMaxShown = 5;
+    QStringList shown = failures.mid(0, kMaxShown);
+    if (failures.size() > kMaxShown) {
+        shown.append(QStringLiteral("...and %1 more.").arg(failures.size() - kMaxShown));
+    }
+    return shown.join(QLatin1Char('\n'));
+}
+
 }  // namespace
 
 //================================================================================
@@ -318,6 +344,7 @@ QByteArray CorsDownloader::gunzip(const QByteArray& compressed) {
 void CorsDownloader::start(const CorsDownloadRequest& request) {
     m_cancelled = false;
     m_queue.clear();
+    m_failures.clear();
     m_result = CorsDownloadResult{};
     m_outputDir = request.outputDir;
 
@@ -384,8 +411,10 @@ void CorsDownloader::fetchNext() {
 
     if (m_queue.isEmpty()) {
         m_result.ok = !m_result.obsFiles.isEmpty();
-        if (!m_result.ok && m_result.error.isEmpty()) {
-            m_result.error = QStringLiteral("No base observation files could be downloaded for that station/time.");
+        if (m_result.ok) {
+            m_result.error.clear();
+        } else {
+            m_result.error = summarizeFailures(m_failures);
         }
         emit finished(m_result);
         return;
@@ -407,10 +436,8 @@ void CorsDownloader::fetchNext() {
         }
 
         if (reply->error() != QNetworkReply::NoError) {
-            if (!item.isNav) {
-                m_result.error = QStringLiteral("Failed to download %1: %2")
-                                         .arg(item.url.fileName(), reply->errorString());
-            }
+            const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            m_failures.append(describeDownloadFailure(item.url, item.isNav, httpStatus, reply->errorString()));
             fetchNext();
             return;
         }
@@ -428,7 +455,7 @@ void CorsDownloader::fetchNext() {
         const QString outPath = QDir(m_outputDir).filePath(fileName);
         QFile file(outPath);
         if (!file.open(QIODevice::WriteOnly)) {
-            m_result.error = QStringLiteral("Could not write %1").arg(outPath);
+            m_failures.append(QStringLiteral("Could not write %1").arg(outPath));
             fetchNext();
             return;
         }
@@ -444,7 +471,7 @@ void CorsDownloader::fetchNext() {
                 QFile::remove(outPath);
                 finalPath = restored;
             } else {
-                m_result.error = QStringLiteral("Could not decode %1: %2").arg(fileName, decodeError);
+                m_failures.append(QStringLiteral("Could not decode %1: %2").arg(fileName, decodeError));
                 fetchNext();
                 return;
             }
