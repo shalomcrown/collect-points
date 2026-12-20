@@ -130,6 +130,9 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
 
     auto* rootLayout = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    rootLayout->setContentsMargins(20, 12, 20, 20);
+#endif
     rootLayout->addWidget(scroll, 1);
     rootLayout->addWidget(cancelButton);
 

@@ -672,6 +672,9 @@ void MainWindow::showAboutDialog() {
     dialog.setWindowTitle(QStringLiteral("About Point Collector"));
 
     auto* layout = new QVBoxLayout(&dialog);
+#ifdef Q_OS_ANDROID
+    layout->setContentsMargins(20, 12, 20, 20);
+#endif
 
     auto* header = new QLabel(
             QStringLiteral("<b>Point Collector %1</b> — Cross-platform WGS84 point collection tool.")

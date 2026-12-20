@@ -7,10 +7,12 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
@@ -78,7 +80,9 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
                          ? RinexConverter::inferProtocolFromFile(record.ppkFile)
                          : ppkProtocol) {
     setWindowTitle(tr("Point Saved — %1").arg(record.name));
+#ifndef Q_OS_ANDROID
     setMinimumWidth(360);
+#endif
 
     auto* form = new QFormLayout;
     form->addRow(tr("Point:"), new QLabel(record.name, this));
@@ -116,6 +120,9 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
     m_statusLabel->setWordWrap(true);
 
     auto* layout = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    layout->setContentsMargins(20, 12, 20, 20);
+#endif
     layout->addLayout(form);
     layout->addWidget(m_statusLabel);
 

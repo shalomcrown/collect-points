@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -19,11 +20,16 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScreen>
+#include <QSizePolicy>
+#include <QScroller>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QThread>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
@@ -49,14 +55,21 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     , m_database(database)
     , m_downloader(new CorsDownloader(this)) {
     setWindowTitle(tr("Process PPK"));
-    resize(900, 620);
 
     auto* root = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    // Keep clear of the rounded display corners on phones.
+    root->setContentsMargins(20, 12, 20, 20);
+#endif
 
     // --- Project filter & selection buttons ---
     auto* topBar = new QHBoxLayout();
     topBar->addWidget(new QLabel(tr("Project:"), this));
     m_projectCombo = new QComboBox(this);
+#ifdef Q_OS_ANDROID
+    // Do not let the combo's contents set the dialog's minimum width.
+    m_projectCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+#endif
     topBar->addWidget(m_projectCombo, 1);
     m_selectAllButton = new QPushButton(tr("Select All"), this);
     m_selectNoneButton = new QPushButton(tr("Select None"), this);
@@ -82,13 +95,20 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+#ifdef Q_OS_ANDROID
+    QScroller::grabGesture(m_table->viewport(), QScroller::LeftMouseButtonGesture);
+#endif
     root->addWidget(m_table, 1);
 
     // --- Base Station Source group ---
     auto* baseGroup = new QGroupBox(tr("Base Station Source"), this);
     auto* baseLayout = new QVBoxLayout(baseGroup);
 
+#ifdef Q_OS_ANDROID
+    auto* modeRow = new QVBoxLayout();
+#else
     auto* modeRow = new QHBoxLayout();
+#endif
     m_localRadio = new QRadioButton(tr("Local Base File(s)"), baseGroup);
     m_corsRadio = new QRadioButton(tr("Public CORS Source"), baseGroup);
     m_customRadio = new QRadioButton(tr("Custom URL (Coming Soon)"), baseGroup);
@@ -96,14 +116,23 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     modeRow->addWidget(m_localRadio);
     modeRow->addWidget(m_corsRadio);
     modeRow->addWidget(m_customRadio);
+#ifndef Q_OS_ANDROID
     modeRow->addStretch();
+#endif
     baseLayout->addLayout(modeRow);
 
     m_sourceStack = new QStackedWidget(baseGroup);
+#ifdef Q_OS_ANDROID
+    // The stack reports the largest page as its minimum width; ignore it so the dialog fits the screen.
+    m_sourceStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+#endif
 
     // Page 0: Local Base File(s)
     auto* localPage = new QWidget(m_sourceStack);
     auto* localForm = new QFormLayout(localPage);
+#ifdef Q_OS_ANDROID
+    localForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+#endif
     auto* obsRow = new QHBoxLayout();
     m_baseObsEdit = new QLineEdit(localPage);
     m_baseObsEdit->setPlaceholderText(tr("RINEX (.obs, .rnx, .26o) or raw (.ubx, .sbf, .gps)"));
@@ -120,7 +149,11 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     navRow->addWidget(navBrowse);
     localForm->addRow(tr("Base Nav:"), navRow);
 
+#ifdef Q_OS_ANDROID
+    auto* posRow = new QVBoxLayout();
+#else
     auto* posRow = new QHBoxLayout();
+#endif
     m_overrideBasePosCheck = new QCheckBox(tr("Override base position:"), localPage);
     m_baseLatSpin = new QDoubleSpinBox(localPage);
     m_baseLatSpin->setRange(-90.0, 90.0);
@@ -148,7 +181,13 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     // Page 1: Public CORS Source
     auto* corsPage = new QWidget(m_sourceStack);
     auto* corsForm = new QFormLayout(corsPage);
+#ifdef Q_OS_ANDROID
+    corsForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+#endif
     m_providerCombo = new QComboBox(corsPage);
+#ifdef Q_OS_ANDROID
+    m_providerCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+#endif
     for (const CorsProvider& p : CorsDownloader::providers()) {
         if (!p.stubbed) {
             m_providerCombo->addItem(QStringLiteral("%1 (%2)").arg(p.name, p.region), p.id);
@@ -171,6 +210,9 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     // Page 2: Custom URL (Stubbed)
     auto* customPage = new QWidget(m_sourceStack);
     auto* customForm = new QFormLayout(customPage);
+#ifdef Q_OS_ANDROID
+    customForm->setRowWrapPolicy(QFormLayout::WrapAllRows);
+#endif
     m_customUrlEdit = new QLineEdit(customPage);
     m_customUrlEdit->setPlaceholderText(tr("https://example.org/rinex/... (not yet implemented)"));
     m_customKeyEdit = new QLineEdit(customPage);
@@ -202,7 +244,11 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     m_runButton = new QPushButton(tr("Run PPK"), this);
     m_cancelButton = new QPushButton(tr("Cancel"), this);
     m_cancelButton->setEnabled(false);
+#ifdef Q_OS_ANDROID
+    m_applyButton = new QPushButton(tr("Apply Results"), this);
+#else
     m_applyButton = new QPushButton(tr("Apply Results to Database"), this);
+#endif
     m_applyButton->setEnabled(false);
     m_closeButton = new QPushButton(tr("Close"), this);
     buttons->addWidget(m_runButton);
@@ -255,6 +301,18 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     populateProjects(activeProject);
     onProviderChanged();
     reloadPoints();
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize avail = screen->availableGeometry().size();
+        setMaximumSize(avail);
+#ifdef Q_OS_ANDROID
+        resize(avail);
+#else
+        resize(std::min(900, avail.width()), std::min(620, avail.height()));
+#endif
+    } else {
+        resize(900, 620);
+    }
 }
 
 //================================================================================

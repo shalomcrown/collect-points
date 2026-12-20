@@ -1,10 +1,13 @@
 #include "CorsStationDialog.h"
 
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
+#include <QScroller>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -22,9 +25,11 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
     , m_roverCenter(roverCenter)
     , m_downloader(new CorsDownloader(this)) {
     setWindowTitle(tr("Select CORS Station — %1").arg(providerName));
-    resize(860, 620);
 
     auto* root = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    root->setContentsMargins(20, 12, 20, 20);
+#endif
 
     // Top bar: search filter + refresh from network
     auto* topBar = new QHBoxLayout();
@@ -40,7 +45,11 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
 
     // Interactive map showing rover points and CORS station coverage circles
     m_map = new MapWidget(splitter);
+#ifdef Q_OS_ANDROID
+    m_map->setMinimumHeight(180);
+#else
     m_map->setMinimumHeight(260);
+#endif
     m_map->setSavedPoints(roverMarkers);
     if (m_roverCenter.valid) {
         m_map->setCenter(m_roverCenter.lat, m_roverCenter.lon);
@@ -64,6 +73,9 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+#ifdef Q_OS_ANDROID
+    QScroller::grabGesture(m_table->viewport(), QScroller::LeftMouseButtonGesture);
+#endif
     splitter->addWidget(m_table);
     splitter->setStretchFactor(0, 3);
     splitter->setStretchFactor(1, 2);
@@ -117,6 +129,18 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
             });
 
     setStations(CorsDownloader::builtInStations(m_providerId));
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize avail = screen->availableGeometry().size();
+        setMaximumSize(avail);
+#ifdef Q_OS_ANDROID
+        resize(avail);
+#else
+        resize(std::min(860, avail.width()), std::min(620, avail.height()));
+#endif
+    } else {
+        resize(860, 620);
+    }
 }
 
 //================================================================================

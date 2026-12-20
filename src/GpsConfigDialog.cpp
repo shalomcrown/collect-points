@@ -6,11 +6,16 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
+#include <QSizePolicy>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
@@ -33,7 +38,12 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
     m_deviceCombo = new QComboBox(this);
     m_deviceCombo->setEditable(true);
     m_deviceCombo->setInsertPolicy(QComboBox::NoInsert);
+#ifdef Q_OS_ANDROID
+    m_deviceCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_sourceCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+#else
     m_deviceCombo->setMinimumContentsLength(32);
+#endif
 
     auto* refreshButton = new QPushButton(tr("Refresh"), this);
 
@@ -60,6 +70,9 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
     m_noteLabel->setWordWrap(true);
 
     auto* form = new QFormLayout;
+#ifdef Q_OS_ANDROID
+    form->setRowWrapPolicy(QFormLayout::WrapAllRows);
+#endif
     form->addRow(tr("Source:"), m_sourceCombo);
     form->addRow(tr("Serial device:"), deviceRow);
     form->addRow(QString(), m_autoBaudCheck);
@@ -69,9 +82,20 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
 
     auto* layout = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    layout->setContentsMargins(20, 12, 20, 20);
+#endif
     layout->addLayout(form);
     layout->addWidget(m_noteLabel);
     layout->addWidget(buttons);
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize avail = screen->availableGeometry().size();
+        setMaximumSize(avail);
+#ifdef Q_OS_ANDROID
+        resize(avail);
+#endif
+    }
 
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

@@ -124,6 +124,9 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
     buttons->addWidget(closeButton);
 
     auto* layout = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    layout->setContentsMargins(20, 12, 20, 20);
+#endif
     layout->addWidget(m_table, 1);
     layout->addLayout(buttons);
 

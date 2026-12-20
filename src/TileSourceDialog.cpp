@@ -3,13 +3,18 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScreen>
+#include <QSizePolicy>
 #include <QSpinBox>
 #include <QUuid>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 //================================================================================
 TileSourceDialog::TileSourceDialog(
@@ -20,10 +25,14 @@ TileSourceDialog::TileSourceDialog(
       m_sources(sources),
       m_selectedId(activeId) {
     setWindowTitle(QStringLiteral("Tile Sources"));
-    resize(680, 440);
 
     auto* root = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    root->setContentsMargins(20, 12, 20, 20);
+    auto* content = new QVBoxLayout();
+#else
     auto* content = new QHBoxLayout();
+#endif
 
     // Left: source list + Add/Remove
     auto* leftCol = new QVBoxLayout();
@@ -41,8 +50,14 @@ TileSourceDialog::TileSourceDialog(
     // Right: editor form
     auto* rightCol = new QVBoxLayout();
     auto* form = new QFormLayout();
+#ifdef Q_OS_ANDROID
+    form->setRowWrapPolicy(QFormLayout::WrapAllRows);
+#endif
     m_nameEdit = new QLineEdit(this);
     m_typeCombo = new QComboBox(this);
+#ifdef Q_OS_ANDROID
+    m_typeCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+#endif
     m_typeCombo->addItem(QStringLiteral("HTTP/S XYZ Tiles"), static_cast<int>(TileSourceType::Xyz));
     m_typeCombo->addItem(QStringLiteral("WCS Server"), static_cast<int>(TileSourceType::Wcs));
 
@@ -102,6 +117,18 @@ TileSourceDialog::TileSourceDialog(
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     populateList();
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize avail = screen->availableGeometry().size();
+        setMaximumSize(avail);
+#ifdef Q_OS_ANDROID
+        resize(avail);
+#else
+        resize(std::min(680, avail.width()), std::min(440, avail.height()));
+#endif
+    } else {
+        resize(680, 440);
+    }
 }
 
 //================================================================================

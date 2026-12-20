@@ -3,12 +3,14 @@
 #include "PointDatabase.h"
 
 #include <QCheckBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QVBoxLayout>
 
 namespace {
@@ -70,6 +72,9 @@ OpenProjectDialog::OpenProjectDialog(PointDatabase& database, const QString& cur
     buttons->addWidget(cancelButton);
 
     auto* layout = new QVBoxLayout(this);
+#ifdef Q_OS_ANDROID
+    layout->setContentsMargins(20, 12, 20, 20);
+#endif
     layout->addWidget(prompt);
     layout->addWidget(m_list, 1);
     layout->addLayout(newRow);
@@ -77,6 +82,14 @@ OpenProjectDialog::OpenProjectDialog(PointDatabase& database, const QString& cur
 
     populateList(currentProject);
     updateState();
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize avail = screen->availableGeometry().size();
+        setMaximumSize(avail);
+#ifdef Q_OS_ANDROID
+        resize(avail);
+#endif
+    }
 }
 
 //================================================================================
