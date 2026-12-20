@@ -120,6 +120,7 @@ set(POINT_COLLECTOR_SOURCES
 qt_add_executable(point-collector
         main.cpp
         ${POINT_COLLECTOR_SOURCES}
+        resources/guide.qrc
 )
 set_target_properties(point-collector PROPERTIES
         AUTOMOC ON

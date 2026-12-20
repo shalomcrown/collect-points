@@ -17,7 +17,17 @@
 #include <QDebug>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QGuiApplication>
 #include <QLabel>
+#include <QScreen>
+#include <QScroller>
+#include <QTextBrowser>
+#include <QVBoxLayout>
+
+#include <algorithm>
 #include <QSettings>
 #include <QVBoxLayout>
 #include <cmath>
@@ -658,9 +668,47 @@ void MainWindow::centerOnTelAviv() {
 
 //================================================================================
 void MainWindow::showAboutDialog() {
-    QMessageBox::about(
-            this,
-            QStringLiteral("About Point Collector"),
-            QStringLiteral("Point Collector %1\nCross-platform WGS84 point collection tool.")
-                    .arg(QStringLiteral(POINT_COLLECTOR_VERSION)));
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("About Point Collector"));
+
+    auto* layout = new QVBoxLayout(&dialog);
+
+    auto* header = new QLabel(
+            QStringLiteral("<b>Point Collector %1</b> — Cross-platform WGS84 point collection tool.")
+                    .arg(QStringLiteral(POINT_COLLECTOR_VERSION)),
+            &dialog);
+    header->setWordWrap(true);
+    layout->addWidget(header);
+
+    auto* browser = new QTextBrowser(&dialog);
+    browser->setOpenExternalLinks(true);
+#ifdef Q_OS_ANDROID
+    browser->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
+    QScroller::grabGesture(browser->viewport(), QScroller::LeftMouseButtonGesture);
+#endif
+    QFile readme(QStringLiteral(":/guide/README.md"));
+    if (readme.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        browser->setMarkdown(QString::fromUtf8(readme.readAll()));
+    } else {
+        browser->setPlainText(QStringLiteral("README not available."));
+    }
+    layout->addWidget(browser, 1);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize avail = screen->availableGeometry().size();
+        dialog.setMaximumSize(avail);
+#ifdef Q_OS_ANDROID
+        dialog.resize(avail);
+#else
+        dialog.resize(std::min(680, avail.width()), std::min(560, avail.height()));
+#endif
+    } else {
+        dialog.resize(680, 560);
+    }
+
+    dialog.exec();
 }
