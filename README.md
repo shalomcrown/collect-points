@@ -214,3 +214,7 @@ POINT_COLLECTOR_GPS_DEVICE=/dev/ttyUSB0 POINT_COLLECTOR_GPS_BAUD=4800 \
 - **Hatanaka (CRINEX) decoder** (`src/hatanaka/`): a port of the CRX2RNX tool from RNXCMP by GSI Japan, used to read compressed RINEX observation files. When you use or redistribute this code, please cite:
 
   Hatanaka, Y. (2008). A Compression Format and Tools for GNSS Observation Data. *Bulletin of the GSI of Japan*, 55, 21–30.
+
+## License
+
+Point Collector is licensed under the MIT License. See [LICENSE.md](LICENSE.md) for the full license text and third-party component licenses.

@@ -17,7 +17,12 @@ if [ ! -f "$QT_TARGET_PREFIX/lib/cmake/Qt6/Qt6Config.cmake" ]; then
     exit 1
 fi
 
+BASE_VERSION="$(sed -n 's/^project(point-collector VERSION \([0-9][0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
+VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
+
+rm -f "$ROOT/build/windows-mingw-release"/*-win64.exe
 "$CMAKE" --preset windows-mingw-release \
+    "-DPOINT_COLLECTOR_RELEASE_VERSION=${VERSION}" \
     -DCMAKE_PREFIX_PATH="$QT_TARGET_PREFIX" \
     -DQt6_DIR="$QT_TARGET_PREFIX/lib/cmake/Qt6" \
     -DQT_HOST_PATH="$QT_HOST_PATH" \
@@ -25,14 +30,12 @@ fi
 "$CMAKE" --build --preset windows-mingw-release --target package
 
 mkdir -p "$ROOT/dist"
-mapfile -t packages < <(find "$ROOT/build/windows-mingw-release" -maxdepth 1 -name '*-win64.exe' -type f)
-if [ "${#packages[@]}" -eq 0 ]; then
-    echo "NSIS build finished but no -win64.exe installer was produced" >&2
+WIN_SRC="$ROOT/build/windows-mingw-release/point-collector-${VERSION}-win64.exe"
+if [ ! -f "$WIN_SRC" ]; then
+    echo "NSIS build finished but ${WIN_SRC##*/} was not produced" >&2
     exit 1
 fi
-BASE_VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$ROOT/build/windows-mingw-release/CMakeCache.txt")"
-VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
-WIN_OUT="$ROOT/dist/point-collector-${VERSION}-win64.exe"
-cp -f "${packages[0]}" "$WIN_OUT"
+rm -f "$ROOT/dist"/point-collector-*-win64.exe
+cp -f "$WIN_SRC" "$ROOT/dist/"
 echo "NSIS installer:"
-echo "  ${WIN_OUT##*/}"
+echo "  ${WIN_SRC##*/}"

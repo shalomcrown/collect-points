@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/guide">
         <file alias="README.md">../README.md</file>
+        <file alias="LICENSE.md">../LICENSE.md</file>
     </qresource>
 </RCC>

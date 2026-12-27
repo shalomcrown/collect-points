@@ -25,6 +25,7 @@
 #include <QLabel>
 #include <QScreen>
 #include <QScroller>
+#include <QTabWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
 
@@ -751,19 +752,28 @@ void MainWindow::showAboutDialog() {
     header->setWordWrap(true);
     layout->addWidget(header);
 
-    auto* browser = new QTextBrowser(&dialog);
-    browser->setOpenExternalLinks(true);
+    auto makeMarkdownTab = [&](const QString& resourcePath, const QString& fallback) {
+        auto* browser = new QTextBrowser(&dialog);
+        browser->setOpenExternalLinks(true);
 #ifdef Q_OS_ANDROID
-    browser->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
-    QScroller::grabGesture(browser->viewport(), QScroller::LeftMouseButtonGesture);
+        browser->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
+        QScroller::grabGesture(browser->viewport(), QScroller::LeftMouseButtonGesture);
 #endif
-    QFile readme(QStringLiteral(":/guide/README.md"));
-    if (readme.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        browser->setMarkdown(QString::fromUtf8(readme.readAll()));
-    } else {
-        browser->setPlainText(QStringLiteral("README not available."));
-    }
-    layout->addWidget(browser, 1);
+        QFile file(resourcePath);
+        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            browser->setMarkdown(QString::fromUtf8(file.readAll()));
+        } else {
+            browser->setPlainText(fallback);
+        }
+        return browser;
+    };
+
+    auto* tabs = new QTabWidget(&dialog);
+    tabs->addTab(makeMarkdownTab(QStringLiteral(":/guide/README.md"), QStringLiteral("README not available.")),
+                 tr("Guide"));
+    tabs->addTab(makeMarkdownTab(QStringLiteral(":/guide/LICENSE.md"), QStringLiteral("License not available.")),
+                 tr("License"));
+    layout->addWidget(tabs, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);

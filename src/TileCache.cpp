@@ -28,10 +28,11 @@ QString TileCache::diskPath(const QString& sourceId, int z, int x, int y) const 
 //================================================================================
 void TileCache::clearMemoryCache() {
     m_memoryCache.clear();
+    m_failed.clear();
 }
 
 //================================================================================
-const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, int y) {
+const QPixmap* TileCache::cachedTile(const TileSource& source, int z, int x, int y) {
     const QString key = makeKey(source.id, z, x, y);
     if (const QPixmap* cached = m_memoryCache.object(key)) {
         return cached;
@@ -46,10 +47,21 @@ const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, in
         }
         delete pixmap;
     }
+    return nullptr;
+}
 
-    if (m_inFlight.contains(key)) {
+//================================================================================
+const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, int y) {
+    if (const QPixmap* cached = cachedTile(source, z, x, y)) {
+        return cached;
+    }
+
+    const QString key = makeKey(source.id, z, x, y);
+    if (m_inFlight.contains(key) || m_failed.contains(key)) {
         return nullptr;
     }
+
+    const QString path = diskPath(source.id, z, x, y);
 
     const QUrl url = source.tileUrl(z, x, y);
     if (!url.isValid()) {
@@ -69,6 +81,10 @@ const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, in
         m_inFlight.remove(key);
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (status == 400 || status == 404 || status == 410) {
+                m_failed.insert(key);
+            }
             qWarning() << "Tile request failed" << reply->url().toString() << reply->errorString();
             return;
         }

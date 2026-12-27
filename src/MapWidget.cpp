@@ -171,8 +171,28 @@ void MapWidget::paintEvent(QPaintEvent*) {
             if (pixmap) {
                 painter.drawPixmap(tileRect, *pixmap);
             } else {
-                painter.setPen(QColor(210, 210, 210));
-                painter.drawRect(tileRect);
+                // Fall back to the nearest cached parent tile while loading or when a server
+                // does not serve tiles at this zoom level.
+                bool drewFallback = false;
+                for (int dz = 1; dz <= 4 && tileZ - dz >= m_tileSource.minZoom; ++dz) {
+                    const int pz = tileZ - dz;
+                    const int px = wrappedX >> dz;
+                    const int py = ty >> dz;
+                    if (const QPixmap* parent = m_tileCache.cachedTile(m_tileSource, pz, px, py)) {
+                        const int divisor = 1 << dz;
+                        const double subW = static_cast<double>(parent->width()) / divisor;
+                        const double subH = static_cast<double>(parent->height()) / divisor;
+                        const QRectF srcRect((wrappedX & (divisor - 1)) * subW,
+                                             (ty & (divisor - 1)) * subH, subW, subH);
+                        painter.drawPixmap(QRectF(tileRect), *parent, srcRect);
+                        drewFallback = true;
+                        break;
+                    }
+                }
+                if (!drewFallback) {
+                    painter.setPen(QColor(210, 210, 210));
+                    painter.drawRect(tileRect);
+                }
             }
         }
     }

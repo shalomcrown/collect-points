@@ -185,6 +185,9 @@ AAB="$(pick_newest_package '*/outputs/bundle/release/*.aab' yes)"
 BASE_VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$ROOT/build/android-release/CMakeCache.txt")"
 VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
 mkdir -p "$ROOT/dist"
+rm -f "$ROOT/dist"/point-collector-*-arm64-v8a.apk \
+      "$ROOT/dist"/point-collector-*-arm64-v8a.apk.idsig \
+      "$ROOT/dist"/point-collector-*-arm64-v8a.aab
 APK_OUT="$ROOT/dist/point-collector-${VERSION}-arm64-v8a.apk"
 AAB_OUT="$ROOT/dist/point-collector-${VERSION}-arm64-v8a.aab"
 KEY_PASS_ARGS=()

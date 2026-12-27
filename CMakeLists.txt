@@ -147,6 +147,23 @@ set_target_properties(point-collector PROPERTIES
 )
 if(WIN32)
     set_target_properties(point-collector PROPERTIES WIN32_EXECUTABLE TRUE)
+    find_program(POINT_COLLECTOR_IMAGEMAGICK NAMES magick convert REQUIRED)
+    set(POINT_COLLECTOR_WIN_ICO "${POINT_COLLECTOR_GENERATED_DIR}/point-collector.ico")
+    set(POINT_COLLECTOR_WIN_RC "${POINT_COLLECTOR_GENERATED_DIR}/point-collector.rc")
+    file(MAKE_DIRECTORY "${POINT_COLLECTOR_GENERATED_DIR}")
+    execute_process(
+            COMMAND "${POINT_COLLECTOR_IMAGEMAGICK}"
+                    -background none
+                    "${CMAKE_SOURCE_DIR}/resources/point-collector.svg"
+                    -define icon:auto-resize=256,128,64,48,32,16
+                    "${POINT_COLLECTOR_WIN_ICO}"
+            RESULT_VARIABLE _ico_result
+    )
+    if(NOT _ico_result EQUAL 0 OR NOT EXISTS "${POINT_COLLECTOR_WIN_ICO}")
+        message(FATAL_ERROR "Failed to generate Windows icon ${POINT_COLLECTOR_WIN_ICO}")
+    endif()
+    file(WRITE "${POINT_COLLECTOR_WIN_RC}" "IDI_ICON1 ICON \"point-collector.ico\"\n")
+    target_sources(point-collector PRIVATE "${POINT_COLLECTOR_WIN_RC}")
 endif()
 target_include_directories(point-collector PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")
 add_dependencies(point-collector point_collector_version)
@@ -279,6 +296,9 @@ set(APP_EXE_NAME "point-collector")
 install(TARGETS point-collector
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+install(FILES "${CMAKE_SOURCE_DIR}/LICENSE.md"
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}
+)
 
 if(WIN32)
     if(NOT QT_TARGET_PREFIX AND Qt6_DIR)
@@ -301,7 +321,7 @@ if(WIN32)
         endif()
     endforeach()
 
-    foreach(_dll_name libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll)
+    foreach(_dll_name libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll zlib1.dll)
         execute_process(
                 COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=${_dll_name}
                 OUTPUT_VARIABLE _dll_path
@@ -348,6 +368,12 @@ exit 0
 endif()
 
 set(CPACK_PACKAGE_NAME "${APP_ID}")
+if(DEFINED POINT_COLLECTOR_RELEASE_VERSION AND NOT POINT_COLLECTOR_RELEASE_VERSION STREQUAL "")
+    set(CPACK_PACKAGE_VERSION "${POINT_COLLECTOR_RELEASE_VERSION}")
+else()
+    string(TIMESTAMP _cpack_stamp "%Y.%m%d.%H%M" UTC)
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}-${_cpack_stamp}")
+endif()
 set(CPACK_PACKAGE_VENDOR "point-collector")
 set(CPACK_PACKAGE_CONTACT "point-collector@localhost")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Point Collector")
@@ -364,6 +390,8 @@ if(WIN32)
     set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
     set(CPACK_NSIS_DEFINES "RequestExecutionLevel admin")
     set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\${APP_EXE_NAME}.exe")
+    set(CPACK_NSIS_MUI_ICON "${POINT_COLLECTOR_WIN_ICO}")
+    set(CPACK_NSIS_MUI_UNIICON "${POINT_COLLECTOR_WIN_ICO}")
     set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS
 "DetailPrint 'Stopping running ${APP_DISPLAY_NAME} instances (if any)...'
 nsExec::ExecToLog 'taskkill /F /IM ${APP_EXE_NAME}.exe'

@@ -17,6 +17,8 @@ public:
     explicit TileCache(QObject* parent = nullptr);
 
     const QPixmap* requestTile(const TileSource& source, int z, int x, int y);
+    // Returns a tile from memory or disk without starting a network request.
+    const QPixmap* cachedTile(const TileSource& source, int z, int x, int y);
     void clearMemoryCache();
 
 signals:
@@ -29,5 +31,6 @@ private:
     QNetworkAccessManager m_network;
     QCache<QString, QPixmap> m_memoryCache;
     QSet<QString> m_inFlight;
+    QSet<QString> m_failed;
     QString m_cacheRoot;
 };
