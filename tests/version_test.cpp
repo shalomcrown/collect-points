@@ -3,6 +3,7 @@
 #include "MapWidget.h"
 #include "point_collector_version.h"
 
+#include <QRegularExpression>
 #include <QString>
 
 #include <gtest/gtest.h>
@@ -11,7 +12,8 @@
 TEST(VersionTest, VersionStringIsNonEmpty) {
     const QString version = QStringLiteral(POINT_COLLECTOR_VERSION);
     EXPECT_FALSE(version.isEmpty());
-    EXPECT_TRUE(version.startsWith(QStringLiteral("0.1.0.")));
+    const QRegularExpression pattern(QStringLiteral("^0\\.1\\.0-\\d{4}\\.\\d{4}\\.\\d{4}$"));
+    EXPECT_TRUE(pattern.match(version).hasMatch()) << version.toStdString();
 }
 
 //================================================================================
