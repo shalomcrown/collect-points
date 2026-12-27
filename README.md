@@ -1,8 +1,16 @@
 # Point Collector
 
-Point Collector is a cross-platform (Linux, Windows, Android) map app for collecting WGS84 points. It draws a slippy map from online tile servers, shows your current GPS position, and can take position from an internal device (phone or laptop GPS) or an external GNSS receiver on a serial port.
+Point Collector is a cross-platform (Linux, Windows, Android) map app for collecting WGS84 points and specifically doing GPS averaging. It can connect to external GPS devices  especailly NovaTel, Spetentrio and u-BLox. These can be attached to your device (PC or phone), the app knows how to talk to them and can set the external GPS to fixed mode (if desired) after the averaging. 
+During averaging, you can collect PPK data for later processing, externally or using the app itself.
+
 
 Built with Qt 6 and C++20.
+
+## Installation
+
+Download the latest Linux (`.deb`), Windows (`.exe`), or Android (`.apk`) package from [GitHub Releases](https://github.com/shalomcrown/collect-points/releases/latest).
+
+See [INSTALL.md](INSTALL.md) for step-by-step installation instructions for each operating system.
 
 ## Features
 
@@ -48,11 +56,35 @@ Choose how to save the point:
 - **Local averaging / Device averaging**: averages fixes over time and stores the final horizontal and vertical standard deviations. Local averaging runs for the max time, and stops early only when both the SD and the receiver's horizontal accuracy are at or below **Stop early below**.
 - **PPK recording**: records raw GNSS observations to a local file for post-processing.
 
-While collecting, the banner shows the receiver's horizontal accuracy next to the SD. It warns when the accuracy is worse than 3 m, or when no raw observations have arrived after 10 seconds of PPK recording. A small SD with poor accuracy means the fixes agree with each other but may all be off. The settings, duration, number of fixes and stop reason are saved with the point and included in the CSV export.
+Each GPS-based point stores the telemetry available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP. Points are kept in a local SQLite database (`points.db` in the app data folder) and appear on the map with their names. Use **Saved Points…** to view, delete, or export points to CSV.
 
-Each GPS-based point stores the telemetry available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP.
+### GPS averaging
 
-Points are kept in a local SQLite database (`points.db` in the app data folder). Saved points appear on the map with their names. **Saved Points…** (in the Map menu, or the menu on Android) lists them newest first. Select points to delete them, or choose **Export CSV…**. On desktop, export opens a save dialog. On Android, export opens the system share sheet.
+GPS averaging is the main way to measure a stationary point accurately. Place the antenna on the point with as clear a view of the sky as possible, open the **Map Point** dialog, and under **Use GPS device (background)**:
+
+1. Choose an averaging mode:
+   - **Average on PC / Phone**: averages incoming fixes in the app and works with any GPS source (internal, serial, or TCP/UDP).
+   - **Average on GPS device**: uses on-board survey-in / position averaging on supported u-blox or NovAtel receivers (with an option to keep the receiver in static/fixed mode when done).
+2. Set the timing and stop criteria:
+   - **Max time**: how long to collect. Accepts plain seconds (`120`), unit suffixes (`5m`, `1.5h`, `2d`, `1d 2h 30m`), or colon-separated time (`H:M`, `H:M:S`, `D:H:M:S` — two values are treated as `hours:minutes`).
+   - **Stop early below**: local averaging stops before Max time only when **both** the horizontal standard deviation (SD) and the receiver's reported horizontal accuracy (HAcc) are at or below this threshold after the stability window has elapsed.
+   - **Stability window**: minimum time before early stop is allowed (accepts the same duration formats as Max time).
+3. Click **Start GPS Collection**. You can keep using the map while it runs, or use **Finish & Save** / **Cancel** on the top banner.
+
+While collecting, the banner shows the live horizontal SD next to the receiver's HAcc. It warns when HAcc is worse than 3 m: because GNSS errors drift slowly, a short run can have a small SD while still being several metres off. The final coordinates, horizontal and vertical SD, HAcc, settings, duration, sample count, and stop reason are saved with the point and included in CSV exports.
+
+### PPK recording and post-processing
+
+For centimetre-level accuracy without a live RTK link, record raw GNSS observations and post-process them later against a base station:
+
+1. **Record raw data**: connect an external u-blox, NovAtel, or Septentrio receiver, open **Map Point**, check **Collect PPK raw data** (with averaging or **None (PPK only)**), set **Max time** (longer occupations with an open sky give more reliable fixes), and click **Start GPS Collection**. The banner warns if no raw observations arrive within 10 seconds. Raw files are saved locally in the app data `ppk/` folder (and are not uploaded by cloud sync).
+2. **Wait for base station files**: if you are downloading base data from a public CORS network (NOAA CORS, IGS / BKG, etc.), **you will usually need to wait until tomorrow (the next UTC day)** for the station's observation files to be uploaded and available for download. If you have your own local base station file, you can process immediately.
+3. **Post-process in the app**: open **Map → Process PPK…** (desktop) or **Process PPK…** from the menu on Android:
+   - Filter by project and check the points with raw PPK recordings to process.
+   - Choose a base station source:
+     - **Local Base File(s)**: select observation files (`.obs`, `.rnx`, `.??o`, `.crx`, `.??d`, `.ubx`, `.sbf`, `.gps`) and optional navigation files, with optional base position override.
+     - **Public CORS Source**: choose a provider (NOAA CORS or IGS / BKG Data Center) and enter a 4-character station ID, or click **Select on Map…** to pick a nearby station from the map with coverage circles and a distance-sorted table.
+   - Run the solver and check the quality column: `FIX` indicates an ambiguity-fixed solution, while `FLOAT` or `SINGLE` means the position is less certain. Click **Apply** to store the PPK coordinates, quality, horizontal/vertical SD, AR ratio, baseline length, and base name on each point.
 
 ### Account and sync
 
@@ -73,16 +105,6 @@ The backend is configured by `firebase.json` and `firestore.rules`: Email/Passwo
 ### Projects
 
 Open **Map → Open Project…** (desktop) or **Open Project…** from the menu on Android to create a project, switch the active project, or delete a project along with its points.
-
-### PPK post-processing
-
-Open **Map → Process PPK…** (desktop) or **Process PPK…** from the menu on Android:
-
-1. Filter by project and check the points with raw PPK recordings to process.
-2. Choose a base station source:
-   - **Local Base File(s)**: select observation files (`.obs`, `.rnx`, `.??o`, `.crx`, `.??d`, `.ubx`, `.sbf`, `.gps`) and optional navigation files, with optional base position override.
-   - **Public CORS Source**: choose a provider (NOAA CORS or IGS / BKG Data Center) and enter a 4-character station ID, or click **Select on Map…** to pick a station from the map with coverage circles and a distance-sorted table.
-3. Run the solver and click **Apply** to store the PPK coordinates, quality (`FIX`, `FLOAT`, `SINGLE`), horizontal/vertical SD, AR ratio, baseline length, and base name on each point.
 
 ### Tile sources
 
