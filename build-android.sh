@@ -182,7 +182,8 @@ drop_stale_android_tree
 
 APK="$(pick_newest_package '*/outputs/apk/release/*.apk' yes)"
 AAB="$(pick_newest_package '*/outputs/bundle/release/*.aab' yes)"
-VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$ROOT/build/android-release/CMakeCache.txt")"
+BASE_VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$ROOT/build/android-release/CMakeCache.txt")"
+VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
 mkdir -p "$ROOT/dist"
 APK_OUT="$ROOT/dist/point-collector-${VERSION}-arm64-v8a.apk"
 AAB_OUT="$ROOT/dist/point-collector-${VERSION}-arm64-v8a.aab"

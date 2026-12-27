@@ -19,6 +19,9 @@ if [ "${#packages[@]}" -eq 0 ]; then
     echo "DEB build finished but no .deb was produced" >&2
     exit 1
 fi
-cp -f "${packages[@]}" "$ROOT/dist/"
-echo "DEB packages:"
-printf '  %s\n' "${packages[@]##*/}"
+BASE_VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$ROOT/build/linux-release/CMakeCache.txt")"
+VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
+DEB_OUT="$ROOT/dist/point-collector-${VERSION}-Linux.deb"
+cp -f "${packages[0]}" "$DEB_OUT"
+echo "DEB package:"
+echo "  ${DEB_OUT##*/}"

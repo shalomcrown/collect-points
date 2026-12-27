@@ -49,13 +49,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-VERSION="$(sed -n 's/^project(point-collector VERSION \([0-9][0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
-if [ -z "$VERSION" ]; then
+BASE_VERSION="$(sed -n 's/^project(point-collector VERSION \([0-9][0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
+if [ -z "$BASE_VERSION" ]; then
     echo "Could not read project version from CMakeLists.txt." >&2
     exit 1
-fi
-if [ -z "$TAG" ]; then
-    TAG="v${VERSION}"
 fi
 
 if [ -n "$NOTES_FILE" ] && [ ! -f "$NOTES_FILE" ]; then
@@ -63,7 +60,15 @@ if [ -n "$NOTES_FILE" ] && [ ! -f "$NOTES_FILE" ]; then
     exit 1
 fi
 
+#================================================================================
+newest_dist() {
+    find "$ROOT/dist" -maxdepth 1 -type f -name "$1" ! -name '*-unsigned.*' -printf '%T@ %p\n' 2>/dev/null \
+        | sort -nr | head -n 1 | cut -d' ' -f2-
+}
+
 if [ "$SKIP_BUILD" -eq 0 ]; then
+    export RELEASE_VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
+    echo "==> Building release ${RELEASE_VERSION}"
     echo "==> Running unit tests"
     "$ROOT/scripts/run-tests.sh"
     echo "==> Building Linux package"
@@ -72,16 +77,29 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     "$ROOT/build-windows.sh"
     echo "==> Building Android APK/AAB"
     "$ROOT/build-android.sh"
+
+    DEB="$ROOT/dist/point-collector-${RELEASE_VERSION}-Linux.deb"
+    WIN="$ROOT/dist/point-collector-${RELEASE_VERSION}-win64.exe"
+    APK="$ROOT/dist/point-collector-${RELEASE_VERSION}-arm64-v8a.apk"
+else
+    DEB="$(newest_dist "point-collector-${BASE_VERSION}*-Linux.deb")"
+    WIN="$(newest_dist "point-collector-${BASE_VERSION}*-win64.exe")"
+    APK="$(newest_dist "point-collector-${BASE_VERSION}*-arm64-v8a.apk")"
+    if [ -z "${RELEASE_VERSION:-}" ] && [ -n "$APK" ]; then
+        RELEASE_VERSION="${APK##*/point-collector-}"
+        RELEASE_VERSION="${RELEASE_VERSION%-arm64-v8a.apk}"
+    fi
+    RELEASE_VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
 fi
 
-DEB="$ROOT/dist/point-collector-${VERSION}-Linux.deb"
-WIN="$ROOT/dist/point-collector-${VERSION}-win64.exe"
-APK="$ROOT/dist/point-collector-${VERSION}-arm64-v8a.apk"
+if [ -z "$TAG" ]; then
+    TAG="v${RELEASE_VERSION}"
+fi
 CHECKSUMS="$ROOT/dist/SHA256SUMS.txt"
 
 for artifact in "$DEB" "$WIN" "$APK"; do
-    if [ ! -f "$artifact" ]; then
-        echo "Missing release artifact: $artifact" >&2
+    if [ -z "$artifact" ] || [ ! -f "$artifact" ]; then
+        echo "Missing release artifact: ${artifact:-<not found in dist/>}" >&2
         echo "Run without --skip-build, or build the missing platform first." >&2
         exit 1
     fi

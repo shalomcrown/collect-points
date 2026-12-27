@@ -25,11 +25,14 @@ fi
 "$CMAKE" --build --preset windows-mingw-release --target package
 
 mkdir -p "$ROOT/dist"
-mapfile -t packages < <(find "$ROOT/build/windows-mingw-release" -maxdepth 1 -name '*.exe' -type f)
+mapfile -t packages < <(find "$ROOT/build/windows-mingw-release" -maxdepth 1 -name '*-win64.exe' -type f)
 if [ "${#packages[@]}" -eq 0 ]; then
-    echo "NSIS build finished but no .exe installer was produced" >&2
+    echo "NSIS build finished but no -win64.exe installer was produced" >&2
     exit 1
 fi
-cp -f "${packages[@]}" "$ROOT/dist/"
-echo "NSIS installers:"
-printf '  %s\n' "${packages[@]##*/}"
+BASE_VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$ROOT/build/windows-mingw-release/CMakeCache.txt")"
+VERSION="${RELEASE_VERSION:-${BASE_VERSION}-$(date -u +%Y.%m%d.%H%M)}"
+WIN_OUT="$ROOT/dist/point-collector-${VERSION}-win64.exe"
+cp -f "${packages[0]}" "$WIN_OUT"
+echo "NSIS installer:"
+echo "  ${WIN_OUT##*/}"
