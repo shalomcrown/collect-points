@@ -2,7 +2,11 @@
 
 #include "GeoCoord.h"
 
+#include <QRegularExpression>
+
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace {
 
@@ -130,4 +134,104 @@ QStringList collectionWarnings(const PointRecord& record) {
         warnings << QStringLiteral("The PPK file has no raw observations, so it cannot be post-processed.");
     }
     return warnings;
+}
+
+//================================================================================
+std::optional<int> parseDurationSeconds(const QString& text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return std::nullopt;
+    }
+
+    auto toCheckedInt = [](double seconds) -> std::optional<int> {
+        if (!std::isfinite(seconds) || seconds < 0.0 ||
+            seconds > static_cast<double>(std::numeric_limits<int>::max())) {
+            return std::nullopt;
+        }
+        return static_cast<int>(std::llround(seconds));
+    };
+
+    // Colon-separated: H:M, H:M:S, or D:H:M:S.
+    if (trimmed.contains(QLatin1Char(':'))) {
+        const QStringList parts = trimmed.split(QLatin1Char(':'));
+        if (parts.size() < 2 || parts.size() > 4) {
+            return std::nullopt;
+        }
+        static const QRegularExpression kDigits(QStringLiteral("^\\d+$"));
+        QList<double> values;
+        values.reserve(parts.size());
+        for (const QString& rawPart : parts) {
+            const QString part = rawPart.trimmed();
+            if (!kDigits.match(part).hasMatch()) {
+                return std::nullopt;
+            }
+            bool ok = false;
+            const double v = part.toDouble(&ok);
+            if (!ok) {
+                return std::nullopt;
+            }
+            values.append(v);
+        }
+        double total = 0.0;
+        if (values.size() == 2) {
+            total = values[0] * 3600.0 + values[1] * 60.0;
+        } else if (values.size() == 3) {
+            total = values[0] * 3600.0 + values[1] * 60.0 + values[2];
+        } else {
+            total = values[0] * 86400.0 + values[1] * 3600.0 + values[2] * 60.0 + values[3];
+        }
+        return toCheckedInt(total);
+    }
+
+    // Plain number -> seconds.
+    static const QRegularExpression kPlainNumber(QStringLiteral("^\\d+(?:\\.\\d+)?$"));
+    if (kPlainNumber.match(trimmed).hasMatch()) {
+        bool ok = false;
+        const double seconds = trimmed.toDouble(&ok);
+        if (!ok) {
+            return std::nullopt;
+        }
+        return toCheckedInt(seconds);
+    }
+
+    // Unit-suffixed tokens: e.g. "2d", "1.5h", "1d 2h 30m 15s".
+    static const QRegularExpression kUnitToken(
+            QStringLiteral("(\\d+(?:\\.\\d+)?)\\s*([dhmsDHMS])"));
+    double total = 0.0;
+    qsizetype pos = 0;
+    int matches = 0;
+    while (pos < trimmed.size()) {
+        while (pos < trimmed.size() && trimmed[pos].isSpace()) {
+            ++pos;
+        }
+        if (pos >= trimmed.size()) {
+            break;
+        }
+        const QRegularExpressionMatch match = kUnitToken.match(trimmed, pos, QRegularExpression::NormalMatch,
+                                                               QRegularExpression::AnchorAtOffsetMatchOption);
+        if (!match.hasMatch()) {
+            return std::nullopt;
+        }
+        bool ok = false;
+        const double value = match.captured(1).toDouble(&ok);
+        if (!ok) {
+            return std::nullopt;
+        }
+        const QChar unit = match.captured(2).at(0).toLower();
+        double factor = 1.0;
+        if (unit == QLatin1Char('d')) {
+            factor = 86400.0;
+        } else if (unit == QLatin1Char('h')) {
+            factor = 3600.0;
+        } else if (unit == QLatin1Char('m')) {
+            factor = 60.0;
+        }
+        total += value * factor;
+        pos = match.capturedEnd();
+        ++matches;
+    }
+    if (matches == 0) {
+        return std::nullopt;
+    }
+    return toCheckedInt(total);
 }

@@ -12,7 +12,6 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QSpinBox;
 
 //================================================================================
 // Everything the Map Point dialog needs to show and save.
@@ -63,9 +62,10 @@ private:
 
     QComboBox* m_averagingCombo = nullptr;
     QCheckBox* m_ppkCheck = nullptr;
-    QSpinBox* m_durationSpin = nullptr;
+    QLineEdit* m_durationEdit = nullptr;
     QDoubleSpinBox* m_minDevSpin = nullptr;
-    QSpinBox* m_windowSpin = nullptr;
+    QLineEdit* m_windowEdit = nullptr;
     QCheckBox* m_keepStaticCheck = nullptr;
+    QLabel* m_bgHintLabel = nullptr;
     QPushButton* m_startBgButton = nullptr;
 };

@@ -13,7 +13,6 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
-#include <QSpinBox>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -23,6 +22,11 @@ namespace {
 constexpr int kAvgNone = 0;
 constexpr int kAvgLocal = 1;
 constexpr int kAvgDevice = 2;
+
+constexpr int kMinDurationSeconds = 10;
+constexpr int kMaxDurationSeconds = 30 * 86400;  // 30 days
+constexpr int kMinWindowSeconds = 10;
+constexpr int kMaxWindowSeconds = 7 * 86400;     // 7 days
 
 }  // namespace
 
@@ -83,10 +87,13 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     }
     connect(m_ppkCheck, &QCheckBox::toggled, this, &MapPointDialog::updateState);
 
-    m_durationSpin = new QSpinBox(bgGroup);
-    m_durationSpin->setRange(10, 86400);
-    m_durationSpin->setValue(120);
-    m_durationSpin->setSuffix(tr(" s"));
+    const QString durationTip = tr("Accepts seconds (120), units (5m, 1.5h, 2d, 1d 2h), "
+                                   "or colon-separated time (H:M, H:M:S, D:H:M:S).");
+
+    m_durationEdit = new QLineEdit(QStringLiteral("120s"), bgGroup);
+    m_durationEdit->setPlaceholderText(tr("e.g. 120s, 5m, 1:30, 2d"));
+    m_durationEdit->setToolTip(durationTip);
+    connect(m_durationEdit, &QLineEdit::textChanged, this, &MapPointDialog::updateState);
 
     m_minDevSpin = new QDoubleSpinBox(bgGroup);
     m_minDevSpin->setRange(0.001, 100.0);
@@ -98,23 +105,29 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     m_minDevSpin->setToolTip(tr("Averaging on PC / Phone stops before the max time only if both the spread and "
                                 "the receiver's reported accuracy are at or below this value."));
 
-    m_windowSpin = new QSpinBox(bgGroup);
-    m_windowSpin->setRange(10, 3600);
-    m_windowSpin->setValue(60);
-    m_windowSpin->setSuffix(tr(" s"));
+    m_windowEdit = new QLineEdit(QStringLiteral("60s"), bgGroup);
+    m_windowEdit->setPlaceholderText(tr("e.g. 60s, 5m, 0:10"));
+    m_windowEdit->setToolTip(durationTip);
+    connect(m_windowEdit, &QLineEdit::textChanged, this, &MapPointDialog::updateState);
 
     m_keepStaticCheck = new QCheckBox(tr("Keep GPS in static mode when done"), bgGroup);
     m_keepStaticCheck->setChecked(false);
+
+    m_bgHintLabel = new QLabel(bgGroup);
+    m_bgHintLabel->setWordWrap(true);
+    m_bgHintLabel->setStyleSheet(QStringLiteral("color: #c62828;"));
+    m_bgHintLabel->hide();
 
     m_startBgButton = new QPushButton(tr("Start GPS Collection"), bgGroup);
     connect(m_startBgButton, &QPushButton::clicked, this, &MapPointDialog::chooseBackgroundCollection);
 
     bgForm->addRow(tr("Averaging:"), m_averagingCombo);
     bgForm->addRow(QString(), m_ppkCheck);
-    bgForm->addRow(tr("Max time:"), m_durationSpin);
+    bgForm->addRow(tr("Max time:"), m_durationEdit);
     bgForm->addRow(tr("Stop early below:"), m_minDevSpin);
-    bgForm->addRow(tr("Stability window:"), m_windowSpin);
+    bgForm->addRow(tr("Stability window:"), m_windowEdit);
     bgForm->addRow(QString(), m_keepStaticCheck);
+    bgForm->addRow(m_bgHintLabel);
     bgForm->addRow(m_startBgButton);
 
     auto* contentLayout = new QVBoxLayout(content);
@@ -180,9 +193,9 @@ CollectionOptions MapPointDialog::collectionOptions() const {
     }
 
     opts.collectPpk = m_ppkCheck->isEnabled() && m_ppkCheck->isChecked();
-    opts.durationSeconds = m_durationSpin->value();
+    opts.durationSeconds = parseDurationSeconds(m_durationEdit->text()).value_or(120);
     opts.minDeviationMeters = m_minDevSpin->value();
-    opts.stabilityWindowSeconds = m_windowSpin->value();
+    opts.stabilityWindowSeconds = parseDurationSeconds(m_windowEdit->text()).value_or(60);
     opts.keepStaticMode = m_keepStaticCheck->isEnabled() && m_keepStaticCheck->isChecked();
     return opts;
 }
@@ -242,8 +255,24 @@ void MapPointDialog::updateState() {
 
     const int avgMode = m_averagingCombo->currentData().toInt();
     const bool hasPpk = m_ppkCheck->isEnabled() && m_ppkCheck->isChecked();
+    const bool usesWindow = (avgMode == kAvgLocal);
     m_minDevSpin->setEnabled(avgMode != kAvgNone);
-    m_windowSpin->setEnabled(avgMode == kAvgLocal);
+    m_windowEdit->setEnabled(usesWindow);
     m_keepStaticCheck->setEnabled(avgMode == kAvgDevice);
-    m_startBgButton->setEnabled(hasName && (avgMode != kAvgNone || hasPpk));
+
+    const std::optional<int> durationS = parseDurationSeconds(m_durationEdit->text());
+    const bool durationOk = durationS && *durationS >= kMinDurationSeconds && *durationS <= kMaxDurationSeconds;
+    const std::optional<int> windowS = parseDurationSeconds(m_windowEdit->text());
+    const bool windowOk = !usesWindow || (windowS && *windowS >= kMinWindowSeconds && *windowS <= kMaxWindowSeconds);
+
+    QString hint;
+    if (!durationOk) {
+        hint = tr("Enter a valid max time between 10 s and 30 d (e.g. 120s, 5m, 1:30, 2d).");
+    } else if (!windowOk) {
+        hint = tr("Enter a valid stability window between 10 s and 7 d (e.g. 60s, 5m, 0:10).");
+    }
+    m_bgHintLabel->setText(hint);
+    m_bgHintLabel->setVisible(!hint.isEmpty());
+
+    m_startBgButton->setEnabled(hasName && (avgMode != kAvgNone || hasPpk) && durationOk && windowOk);
 }

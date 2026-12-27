@@ -175,3 +175,39 @@ TEST(CollectionWarningsTest, WarnsAboutPoorAccuracyAndMissingRawData) {
     record.method = PointMethod::PpkOnly;  // accuracy comes from post-processing
     EXPECT_TRUE(collectionWarnings(record).isEmpty());
 }
+
+//================================================================================
+TEST(ParseDurationSecondsTest, ParsesPlainNumbersAndUnitSuffixes) {
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("120")), 120);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("  90s  ")), 90);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("5m")), 300);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("2h")), 7200);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("1.5H")), 5400);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("2d")), 172800);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("1d 2h 30m 15s")), 86400 + 7200 + 1800 + 15);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("1D30M")), 86400 + 1800);
+}
+
+//================================================================================
+TEST(ParseDurationSecondsTest, ParsesColonSeparatedValues) {
+    // Two values = hours:minutes
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("1:30")), 5400);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("0:05")), 300);
+    // Three values = hours:minutes:seconds
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("1:30:15")), 5415);
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("0:02:00")), 120);
+    // Four values = days:hours:minutes:seconds
+    EXPECT_EQ(parseDurationSeconds(QStringLiteral("1:02:03:04")), 86400 + 7200 + 180 + 4);
+}
+
+//================================================================================
+TEST(ParseDurationSecondsTest, RejectsInvalidInputs) {
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("   ")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("-10")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("10x")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("1:2:3:4:5")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("1:")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("1:-30")).has_value());
+    EXPECT_FALSE(parseDurationSeconds(QStringLiteral("abc")).has_value());
+}

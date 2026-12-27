@@ -112,3 +112,11 @@ bool isPoorAccuracy(std::optional<double> hAccM);
 //================================================================================
 // Problems worth showing to the user for a collected point. Empty when there are none.
 QStringList collectionWarnings(const PointRecord& record);
+
+//================================================================================
+// Parses a duration into whole seconds. Accepts:
+//   - plain numbers as seconds ("120")
+//   - unit suffixes d/h/m/s, case-insensitive and combinable ("2d", "1.5h", "1d 2h 30m")
+//   - colon-separated values: H:M (two parts = hours:minutes), H:M:S, or D:H:M:S
+// Returns std::nullopt on invalid or negative input.
+std::optional<int> parseDurationSeconds(const QString& text);
