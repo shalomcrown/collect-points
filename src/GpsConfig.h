@@ -8,13 +8,17 @@ class QSettings;
 //================================================================================
 // Which GPS the map uses, and how to reach an external one.
 struct GpsConfig {
-    enum class Source { Internal, ExternalSerial };
+    enum class Source { Internal, ExternalSerial, ExternalTcp, ExternalUdp };
 
     Source source = Source::Internal;
     QString devicePath;
     bool autoBaud = true;
     int baudRate = 4800;
+    QString networkHost;
+    int networkPort = 4001;
     QString assistNowToken;
+
+    bool isExternal() const { return source != Source::Internal; }
 
     static GpsConfig load(const QSettings& settings);
     void save(QSettings& settings) const;

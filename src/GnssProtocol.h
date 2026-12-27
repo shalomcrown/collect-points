@@ -5,6 +5,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,8 @@ struct GnssFix {
     std::map<std::string, int> gsvInViewByTalker;
     // Set when a binary message (e.g. UBX-NAV-SAT) provides authoritative total satellites in view.
     bool hasBinarySatsInView = false;
+    // Set when the receiver reports a fixed/static base-station position mode.
+    bool fixedPositionMode = false;
 };
 
 //================================================================================
@@ -124,12 +127,19 @@ std::vector<std::vector<std::uint8_t>> probeCommands();
 // Enable 1 Hz native binary position/fix + RF status output on the current port
 // (UBX-NAV-PVT/STATUS/MON-HW, BESTPOSB/RXSTATUSB, or SBF PVTGeodetic+RFStatus).
 std::vector<std::vector<std::uint8_t>> enableFixCommands(GnssProtocol protocol,
-                                                         const std::string& septentrioPort = "USB1");
+                                                         const std::string& septentrioPort = "USB1",
+                                                         int sbfStream = 1);
 
-// Stronger fallback sent if no fixes arrive within 5 s of lock (e.g. switches a Septentrio
-// port's DataInOut to include SBF before enabling PVTGeodetic+DOP+RFStatus).
+// Picks the SBF stream for our fix output from a getSBFOutput reply: the one we added earlier
+// on this port, else the first unused one. Stream10 is left for PPK. Empty if none is known free.
+std::optional<int> chooseSbfStream(const std::string& reply, const std::string& port);
+
+// Fallback sent if no fixes arrive within 5 s of lock.
 std::vector<std::vector<std::uint8_t>> forceEnableFixCommands(GnssProtocol protocol,
                                                               const std::string& septentrioPort = "USB1");
+
+// Commands to switch a receiver from Fixed/Static base-station mode back to Rover mode.
+std::vector<std::vector<std::uint8_t>> switchToRoverCommands(GnssProtocol protocol);
 
 // Seed approximate UTC time and position to speed up cold/warm starts.
 std::vector<std::vector<std::uint8_t>> timeAndPositionSeedCommands(
@@ -151,5 +161,9 @@ std::vector<std::vector<std::uint8_t>> ppkStartCommands(GnssProtocol protocol,
 std::vector<std::vector<std::uint8_t>> ppkStopCommands(GnssProtocol protocol,
                                                        const std::string& septentrioPort = "USB1");
 std::string ppkFileExtension(GnssProtocol protocol);
+
+//================================================================================
+// True if a complete frame holds raw observations for at least one satellite (what PPK needs).
+bool isRawObservation(GnssProtocol protocol, const std::uint8_t* data, std::size_t size);
 
 }  // namespace GnssCmd

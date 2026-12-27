@@ -118,16 +118,22 @@ void OpenProjectDialog::populateList(const QString& selectProject) {
 //================================================================================
 void OpenProjectDialog::deleteSelected() {
     QListWidgetItem* item = m_list->currentItem();
-    if (!item) return;
+    if (!item) {
+        return;
+    }
     const QString project = item->data(kProjectNameRole).toString();
-    if (project.isEmpty()) return;
+    if (project.isEmpty()) {
+        return;
+    }
 
     const int pointCount = m_database.count(project);
     const auto answer = QMessageBox::question(
             this,
             tr("Delete Project"),
             tr("Delete project \"%1\" and its %2 point(s)?").arg(project).arg(pointCount));
-    if (answer != QMessageBox::Yes) return;
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
 
     QString error;
     if (m_database.removeProject(project, &error) < 0) {

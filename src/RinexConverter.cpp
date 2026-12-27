@@ -43,7 +43,9 @@ int rtklibFormatFor(GnssProtocol protocol) {
 
 //================================================================================
 void copyString(char* dst, std::size_t dstSize, const QString& src) {
-    if (dstSize == 0) return;
+    if (dstSize == 0) {
+        return;
+    }
     const QByteArray utf8 = src.toUtf8();
     const std::size_t len = std::min(dstSize - 1, static_cast<std::size_t>(utf8.size()));
     std::memcpy(dst, utf8.constData(), len);
@@ -57,11 +59,15 @@ namespace RinexConverter {
 //================================================================================
 GnssProtocol inferProtocolFromFile(const QString& rawPath) {
     const QString ext = QFileInfo(rawPath).suffix().toLower();
-    if (ext == QStringLiteral("ubx")) return GnssProtocol::Ubx;
+    if (ext == QStringLiteral("ubx")) {
+        return GnssProtocol::Ubx;
+    }
     if (ext == QStringLiteral("gps") || ext == QStringLiteral("oem7") || ext == QStringLiteral("nov")) {
         return GnssProtocol::NovatelBinary;
     }
-    if (ext == QStringLiteral("sbf")) return GnssProtocol::Sbf;
+    if (ext == QStringLiteral("sbf")) {
+        return GnssProtocol::Sbf;
+    }
     return GnssProtocol::None;
 }
 

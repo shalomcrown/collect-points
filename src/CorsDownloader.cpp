@@ -176,7 +176,9 @@ QList<CorsStation> CorsDownloader::builtInStations(const QString& providerId) {
 QList<CorsStation> CorsDownloader::parseIgsNetworkCsv(const QByteArray& csvData, const QString& providerId) {
     QList<CorsStation> stations;
     const QList<QByteArray> lines = csvData.split('\n');
-    if (lines.size() < 2) return stations;
+    if (lines.size() < 2) {
+        return stations;
+    }
 
     // Header row: find Site Name, Latitude, Longitude, Country/Region columns flexibly.
     const QStringList header = QString::fromUtf8(lines[0]).trimmed().split(QLatin1Char(','));
@@ -187,29 +189,49 @@ QList<CorsStation> CorsDownloader::parseIgsNetworkCsv(const QByteArray& csvData,
     int colCountry = -1;
     for (int i = 0; i < header.size(); ++i) {
         const QString h = header[i].trimmed().toLower();
-        if (h.contains(QStringLiteral("site")) || h == QStringLiteral("id") || h == QStringLiteral("station")) colId = i;
-        else if (h.startsWith(QStringLiteral("lat"))) colLat = i;
-        else if (h.startsWith(QStringLiteral("lon"))) colLon = i;
-        else if (h.contains(QStringLiteral("city")) || h.contains(QStringLiteral("name"))) colCity = i;
-        else if (h.contains(QStringLiteral("country"))) colCountry = i;
+        if (h.contains(QStringLiteral("site")) || h == QStringLiteral("id") || h == QStringLiteral("station")) {
+            colId = i;
+        }
+        else if (h.startsWith(QStringLiteral("lat"))) {
+            colLat = i;
+        }
+        else if (h.startsWith(QStringLiteral("lon"))) {
+            colLon = i;
+        }
+        else if (h.contains(QStringLiteral("city")) || h.contains(QStringLiteral("name"))) {
+            colCity = i;
+        }
+        else if (h.contains(QStringLiteral("country"))) {
+            colCountry = i;
+        }
     }
-    if (colLat < 0 || colLon < 0) return stations;
+    if (colLat < 0 || colLon < 0) {
+        return stations;
+    }
 
     QSet<QString> seen;
     for (int r = 1; r < lines.size(); ++r) {
         const QString line = QString::fromUtf8(lines[r]).trimmed();
-        if (line.isEmpty()) continue;
+        if (line.isEmpty()) {
+            continue;
+        }
         const QStringList cols = line.split(QLatin1Char(','));
         const int maxCol = std::max({colId, colLat, colLon, colCity, colCountry});
-        if (cols.size() <= maxCol) continue;
+        if (cols.size() <= maxCol) {
+            continue;
+        }
 
         const QString id4 = cols[colId].trimmed().left(4).toLower();
-        if (id4.size() < 4 || seen.contains(id4)) continue;
+        if (id4.size() < 4 || seen.contains(id4)) {
+            continue;
+        }
 
         bool okLat = false, okLon = false;
         const double lat = cols[colLat].trimmed().toDouble(&okLat);
         const double lon = cols[colLon].trimmed().toDouble(&okLon);
-        if (!okLat || !okLon || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) continue;
+        if (!okLat || !okLon || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+            continue;
+        }
 
         seen.insert(id4);
         CorsStation st;
@@ -235,7 +257,9 @@ void CorsDownloader::fetchStationCatalog(const QString& providerId) {
 
 //================================================================================
 QString CorsDownloader::gpsHourLetter(int utcHour) {
-    if (utcHour < 0 || utcHour > 23) return QStringLiteral("a");
+    if (utcHour < 0 || utcHour > 23) {
+        return QStringLiteral("a");
+    }
     return QString(QChar('a' + utcHour));
 }
 
@@ -246,7 +270,9 @@ QList<QUrl> CorsDownloader::buildObsUrls(const QString& providerId,
                                          const QDateTime& utcEnd) {
     QList<QUrl> urls;
     const QString st = stationId.trimmed().toLower();
-    if (st.size() < 4 || !utcStart.isValid() || !utcEnd.isValid()) return urls;
+    if (st.size() < 4 || !utcStart.isValid() || !utcEnd.isValid()) {
+        return urls;
+    }
 
     const QDateTime startUtc = utcStart.toUTC();
     const QDateTime endUtc = utcEnd.toUTC();
@@ -258,7 +284,9 @@ QList<QUrl> CorsDownloader::buildObsUrls(const QString& providerId,
     // Other providers return no URLs here; start() reports why.
     const bool isNoaa = providerId == QStringLiteral("noaa");
     const bool isBkg = providerId == QStringLiteral("bkg");
-    if (!isNoaa && !isBkg) return urls;
+    if (!isNoaa && !isBkg) {
+        return urls;
+    }
 
     QSet<QString> seen;
     const QString st4 = st.left(4);
@@ -285,7 +313,9 @@ QList<QUrl> CorsDownloader::buildNavUrls(const QString& providerId,
                                          const QDateTime& utcStart,
                                          const QDateTime& utcEnd) {
     QList<QUrl> urls;
-    if (!utcStart.isValid() || !utcEnd.isValid()) return urls;
+    if (!utcStart.isValid() || !utcEnd.isValid()) {
+        return urls;
+    }
 
     const QDate startDate = utcStart.toUTC().date();
     const QDate endDate = std::max(startDate, utcEnd.toUTC().date());
@@ -311,8 +341,12 @@ QList<QUrl> CorsDownloader::buildNavUrls(const QString& providerId,
 
 //================================================================================
 QByteArray CorsDownloader::gunzip(const QByteArray& compressed) {
-    if (compressed.isEmpty()) return {};
-    if (!isGzipData(compressed)) return compressed;
+    if (compressed.isEmpty()) {
+        return {};
+    }
+    if (!isGzipData(compressed)) {
+        return compressed;
+    }
 
     z_stream strm{};
     strm.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(compressed.constData()));

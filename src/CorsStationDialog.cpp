@@ -101,7 +101,9 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
 
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
         const auto items = m_table->selectedItems();
-        if (items.isEmpty()) return;
+        if (items.isEmpty()) {
+            return;
+        }
         const int row = items.first()->row();
         if (row >= 0 && row < m_filteredStations.size()) {
             selectStationById(m_filteredStations[row].id, true);
@@ -180,7 +182,9 @@ void CorsStationDialog::rebuildTableAndMap() {
     for (int row = 0; row < m_filteredStations.size(); ++row) {
         const CorsStation& s = m_filteredStations[row];
         const bool isSel = (!m_selectedId.isEmpty() && s.id == m_selectedId);
-        if (isSel) selectedRow = row;
+        if (isSel) {
+            selectedRow = row;
+        }
 
         m_table->setItem(row, 0, new QTableWidgetItem(s.id.toUpper()));
         m_table->setItem(row, 1, new QTableWidgetItem(s.name));

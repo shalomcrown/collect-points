@@ -8,6 +8,7 @@ namespace {
 
 constexpr double kMaxProximityMeters = 100.0;
 constexpr double kMinProximityMeters = 5.0;
+constexpr double kPoorAccuracyMeters = 3.0;
 
 }  // namespace
 
@@ -66,10 +67,18 @@ QString pointMethodToString(PointMethod method) {
 
 //================================================================================
 PointMethod pointMethodFromString(const QString& text) {
-    if (text == QStringLiteral("gps")) return PointMethod::GpsCoordinates;
-    if (text == QStringLiteral("local_avg")) return PointMethod::LocalAveraging;
-    if (text == QStringLiteral("gps_avg")) return PointMethod::DeviceAveraging;
-    if (text == QStringLiteral("ppk")) return PointMethod::PpkOnly;
+    if (text == QStringLiteral("gps")) {
+        return PointMethod::GpsCoordinates;
+    }
+    if (text == QStringLiteral("local_avg")) {
+        return PointMethod::LocalAveraging;
+    }
+    if (text == QStringLiteral("gps_avg")) {
+        return PointMethod::DeviceAveraging;
+    }
+    if (text == QStringLiteral("ppk")) {
+        return PointMethod::PpkOnly;
+    }
     return PointMethod::MapCoordinates;
 }
 
@@ -83,4 +92,42 @@ QString pointMethodDisplayName(PointMethod method) {
         case PointMethod::PpkOnly: return QStringLiteral("PPK");
     }
     return QStringLiteral("Map");
+}
+
+//================================================================================
+QString stopReasonDisplayName(const QString& reason) {
+    if (reason == StopReason::kMaxTime) {
+        return QStringLiteral("Max time reached");
+    }
+    if (reason == StopReason::kEarly) {
+        return QStringLiteral("Early, limit reached");
+    }
+    if (reason == StopReason::kManual) {
+        return QStringLiteral("Finished by user");
+    }
+    if (reason == StopReason::kReceiver) {
+        return QStringLiteral("Receiver finished");
+    }
+    return reason;
+}
+
+//================================================================================
+bool isPoorAccuracy(std::optional<double> hAccM) {
+    return hAccM && *hAccM > kPoorAccuracyMeters;
+}
+
+//================================================================================
+QStringList collectionWarnings(const PointRecord& record) {
+    QStringList warnings;
+    const bool averaged =
+            record.method == PointMethod::LocalAveraging || record.method == PointMethod::DeviceAveraging;
+    if (averaged && isPoorAccuracy(record.hAccM)) {
+        warnings << QStringLiteral("Poor GPS accuracy (%1 m). The position may be off by this much or more, "
+                                   "even if the SD is small.")
+                            .arg(*record.hAccM, 0, 'f', 1);
+    }
+    if (record.ppkEpochs && *record.ppkEpochs == 0) {
+        warnings << QStringLiteral("The PPK file has no raw observations, so it cannot be post-processed.");
+    }
+    return warnings;
 }

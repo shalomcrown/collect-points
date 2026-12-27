@@ -554,3 +554,70 @@ TEST(AgpsUploaderTest, UbxMgaIniSeedFramesAreValidUbx) {
     EXPECT_EQ(frames, 2);
     EXPECT_EQ(parser.primaryProtocol(), GnssProtocol::Ubx);
 }
+
+//================================================================================
+TEST(GnssProtocolTest, DetectsFixedModeAcrossSbfNovatelAndUbx) {
+    // Septentrio SBF PVTGeodetic (4007): Mode@14 low nibble == 3 (Fixed location)
+    {
+        Bytes b = sbfBlock(4007, 96);
+        b[14] = 3;  // Fixed location
+        b[15] = 0;  // Error = 0
+        putU16(b, 2, sbfCrc16(b.data() + 4, b.size() - 4));
+        const ParseResult r = parseAll(b);
+        ASSERT_EQ(r.fixes.size(), 1u);
+        EXPECT_TRUE(r.fixes[0].fixedPositionMode);
+
+        b[14] = 1;  // Standalone (Rover)
+        putU16(b, 2, sbfCrc16(b.data() + 4, b.size() - 4));
+        const ParseResult r2 = parseAll(b);
+        ASSERT_EQ(r2.fixes.size(), 1u);
+        EXPECT_FALSE(r2.fixes[0].fixedPositionMode);
+    }
+
+    // NovAtel BESTPOSB (42): solStatus@0 == 0, posType@4 == 2 (FIXEDPOS)
+    {
+        Bytes payload(72, 0);
+        putU32(payload, 0, 0);  // SOL_COMPUTED
+        putU32(payload, 4, 2);  // FIXEDPOS
+        const ParseResult r = parseAll(novatel(42, payload));
+        ASSERT_EQ(r.fixes.size(), 1u);
+        EXPECT_TRUE(r.fixes[0].fixedPositionMode);
+
+        putU32(payload, 4, 16);  // SINGLE (Rover)
+        const ParseResult r2 = parseAll(novatel(42, payload));
+        ASSERT_EQ(r2.fixes.size(), 1u);
+        EXPECT_FALSE(r2.fixes[0].fixedPositionMode);
+    }
+
+    // u-blox UBX-NAV-PVT (0x01 0x07): fixType@20 == 5 (Time-only / Fixed mode), flags@21 bit 0 set
+    {
+        Bytes payload(92, 0);
+        payload[20] = 5;
+        payload[21] = 0x01;
+        const ParseResult r = parseAll(GnssCmd::ubxFrame(0x01, 0x07, payload));
+        ASSERT_EQ(r.fixes.size(), 1u);
+        EXPECT_TRUE(r.fixes[0].fixedPositionMode);
+
+        payload[20] = 3;  // 3D fix (Rover)
+        const ParseResult r2 = parseAll(GnssCmd::ubxFrame(0x01, 0x07, payload));
+        ASSERT_EQ(r2.fixes.size(), 1u);
+        EXPECT_FALSE(r2.fixes[0].fixedPositionMode);
+    }
+}
+
+//================================================================================
+TEST(GnssProtocolTest, SwitchToRoverCommandsMatchReceiverProtocols) {
+    const auto sbf = GnssCmd::switchToRoverCommands(GnssProtocol::Sbf);
+    ASSERT_EQ(sbf.size(), 1u);
+    EXPECT_EQ(std::string(sbf[0].begin(), sbf[0].end()), "setPVTMode,Rover,all\r\n");
+
+    const auto nov = GnssCmd::switchToRoverCommands(GnssProtocol::NovatelBinary);
+    ASSERT_EQ(nov.size(), 1u);
+    EXPECT_EQ(std::string(nov[0].begin(), nov[0].end()), "FIX NONE\r\n");
+
+    const auto ubx = GnssCmd::switchToRoverCommands(GnssProtocol::Ubx);
+    ASSERT_EQ(ubx.size(), 1u);
+    GnssStreamParser parser;
+    EXPECT_EQ(parser.feed(ubx[0].data(), ubx[0].size()), 1);
+    EXPECT_EQ(parser.primaryProtocol(), GnssProtocol::Ubx);
+}

@@ -95,6 +95,9 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     m_minDevSpin->setValue(0.05);
     m_minDevSpin->setSuffix(tr(" m"));
 
+    m_minDevSpin->setToolTip(tr("Averaging on PC / Phone stops before the max time only if both the spread and "
+                                "the receiver's reported accuracy are at or below this value."));
+
     m_windowSpin = new QSpinBox(bgGroup);
     m_windowSpin->setRange(10, 3600);
     m_windowSpin->setValue(60);
@@ -109,7 +112,7 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     bgForm->addRow(tr("Averaging:"), m_averagingCombo);
     bgForm->addRow(QString(), m_ppkCheck);
     bgForm->addRow(tr("Max time:"), m_durationSpin);
-    bgForm->addRow(tr("Min deviation:"), m_minDevSpin);
+    bgForm->addRow(tr("Stop early below:"), m_minDevSpin);
     bgForm->addRow(tr("Stability window:"), m_windowSpin);
     bgForm->addRow(QString(), m_keepStaticCheck);
     bgForm->addRow(m_startBgButton);
@@ -166,9 +169,15 @@ CollectionOptions MapPointDialog::collectionOptions() const {
     opts.mapLon = m_context.mapLon;
 
     const int avgMode = m_averagingCombo->currentData().toInt();
-    if (avgMode == kAvgLocal) opts.averaging = AveragingMode::Local;
-    else if (avgMode == kAvgDevice) opts.averaging = AveragingMode::Device;
-    else opts.averaging = AveragingMode::None;
+    if (avgMode == kAvgLocal) {
+        opts.averaging = AveragingMode::Local;
+    }
+    else if (avgMode == kAvgDevice) {
+        opts.averaging = AveragingMode::Device;
+    }
+    else {
+        opts.averaging = AveragingMode::None;
+    }
 
     opts.collectPpk = m_ppkCheck->isEnabled() && m_ppkCheck->isChecked();
     opts.durationSeconds = m_durationSpin->value();

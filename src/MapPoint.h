@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -66,6 +67,15 @@ struct PointRecord {
     std::optional<double> ppkArRatio;
     std::optional<double> ppkBaselineKm;
     QString ppkBaseName;
+
+    // How a background collection was set up and why it ended. Empty for other points.
+    std::optional<int> collectMaxS;
+    std::optional<double> collectStopBelowM;  // averaging only
+    std::optional<int> collectWindowS;        // local averaging only
+    std::optional<int> collectElapsedS;
+    std::optional<int> collectSamples;        // averaging only
+    QString stopReason;                       // see StopReason
+    std::optional<int> ppkEpochs;             // raw observation epochs recorded; empty if not recording
 };
 
 //================================================================================
@@ -83,3 +93,22 @@ PointRecord makePointRecord(const QString& name, PointMethod method, double mapL
 QString pointMethodToString(PointMethod method);
 PointMethod pointMethodFromString(const QString& text);
 QString pointMethodDisplayName(PointMethod method);
+
+//================================================================================
+// Stored values of PointRecord::stopReason.
+namespace StopReason {
+inline const QString kMaxTime = QStringLiteral("max_time");
+inline const QString kEarly = QStringLiteral("early");
+inline const QString kManual = QStringLiteral("manual");
+inline const QString kReceiver = QStringLiteral("receiver");
+}  // namespace StopReason
+
+QString stopReasonDisplayName(const QString& reason);
+
+//================================================================================
+// True when the receiver's horizontal accuracy is too poor to trust an averaged position.
+bool isPoorAccuracy(std::optional<double> hAccM);
+
+//================================================================================
+// Problems worth showing to the user for a collected point. Empty when there are none.
+QStringList collectionWarnings(const PointRecord& record);

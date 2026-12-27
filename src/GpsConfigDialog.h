@@ -8,6 +8,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QSpinBox;
 
 //================================================================================
 class GpsConfigDialog : public QDialog {
@@ -26,6 +27,8 @@ private:
     QComboBox* m_deviceCombo = nullptr;
     QCheckBox* m_autoBaudCheck = nullptr;
     QComboBox* m_baudCombo = nullptr;
+    QLineEdit* m_hostEdit = nullptr;
+    QSpinBox* m_portSpin = nullptr;
     QLineEdit* m_tokenEdit = nullptr;
     QLabel* m_noteLabel = nullptr;
 };

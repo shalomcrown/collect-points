@@ -157,3 +157,21 @@ TEST(PointMethodTest, ConvertsToStableStorageStrings) {
     EXPECT_EQ(pointMethodToString(PointMethod::MapCoordinates), QStringLiteral("map"));
     EXPECT_EQ(pointMethodToString(PointMethod::GpsCoordinates), QStringLiteral("gps"));
 }
+
+//================================================================================
+TEST(CollectionWarningsTest, WarnsAboutPoorAccuracyAndMissingRawData) {
+    PointRecord record;
+    record.method = PointMethod::LocalAveraging;
+    record.hAccM = 1.5;
+    EXPECT_TRUE(collectionWarnings(record).isEmpty());
+
+    record.hAccM = 10.45;
+    EXPECT_EQ(collectionWarnings(record).size(), 1);
+
+    record.ppkEpochs = 0;
+    EXPECT_EQ(collectionWarnings(record).size(), 2);
+
+    record.ppkEpochs = 60;
+    record.method = PointMethod::PpkOnly;  // accuracy comes from post-processing
+    EXPECT_TRUE(collectionWarnings(record).isEmpty());
+}

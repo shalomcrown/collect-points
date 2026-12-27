@@ -47,7 +47,9 @@ bool ensureRinexFile(const QString& inputPath,
         const QString restored = QDir(workDir).filePath(restoredName);
         QString decodeError;
         if (!HatanakaDecoder::decompressFile(inputPath, restored, &decodeError)) {
-            if (error) *error = QStringLiteral("Hatanaka decoding failed: %1").arg(decodeError);
+            if (error) {
+                *error = QStringLiteral("Hatanaka decoding failed: %1").arg(decodeError);
+            }
             return false;
         }
         *obsOut = restored;
@@ -56,13 +58,17 @@ bool ensureRinexFile(const QString& inputPath,
 
     const GnssProtocol proto = RinexConverter::inferProtocolFromFile(inputPath);
     if (proto == GnssProtocol::None) {
-        if (error) *error = QStringLiteral("Unsupported GNSS file format: %1").arg(QFileInfo(inputPath).fileName());
+        if (error) {
+            *error = QStringLiteral("Unsupported GNSS file format: %1").arg(QFileInfo(inputPath).fileName());
+        }
         return false;
     }
 
     const RinexResult rnx = RinexConverter::convertToRinex(inputPath, proto, markerName, approxPos, workDir);
     if (!rnx.ok || rnx.obsPath.isEmpty()) {
-        if (error) *error = rnx.error.isEmpty() ? QStringLiteral("RINEX conversion failed.") : rnx.error;
+        if (error) {
+            *error = rnx.error.isEmpty() ? QStringLiteral("RINEX conversion failed.") : rnx.error;
+        }
         return false;
     }
     *obsOut = rnx.obsPath;
@@ -79,7 +85,9 @@ namespace PpkProcessor {
 //================================================================================
 bool isRinexObsFile(const QString& path) {
     const QString ext = QFileInfo(path).suffix().toLower();
-    if (ext == QStringLiteral("obs") || ext == QStringLiteral("rnx")) return true;
+    if (ext == QStringLiteral("obs") || ext == QStringLiteral("rnx")) {
+        return true;
+    }
     // Classic RINEX 2.x observation extensions: .24o, .25o, .26o, etc.
     static const QRegularExpression re(QStringLiteral("^\\d{2}o$"));
     return re.match(ext).hasMatch();
@@ -121,7 +129,9 @@ PpkPointResult parsePosContent(const QString& content) {
     const QStringList lines = content.split(QLatin1Char('\n'));
     for (const QString& rawLine : lines) {
         const QString line = rawLine.trimmed();
-        if (line.isEmpty()) continue;
+        if (line.isEmpty()) {
+            continue;
+        }
 
         if (line.startsWith(QLatin1Char('%'))) {
             // Look for "% ref pos   :   32.085300000   34.781800000    45.1234"
@@ -146,7 +156,9 @@ PpkPointResult parsePosContent(const QString& content) {
         // Standard RTKLIB LLH row:
         // YYYY/MM/DD HH:MM:SS.SSS  lat  lon  height  Q  ns  sdn  sde  sdu  sdne  sdeu  sdun  age  ratio
         const QStringList parts = line.simplified().split(QLatin1Char(' '));
-        if (parts.size() < 15) continue;
+        if (parts.size() < 15) {
+            continue;
+        }
 
         bool okLat = false, okLon = false, okAlt = false, okQ = false;
         Epoch ep;
@@ -158,11 +170,17 @@ PpkPointResult parsePosContent(const QString& content) {
         ep.sde = parts[8].toDouble();
         ep.sdu = parts[9].toDouble();
         ep.ratio = parts[14].toDouble();
-        if (!okLat || !okLon || !okAlt || !okQ || ep.q <= 0) continue;
+        if (!okLat || !okLon || !okAlt || !okQ || ep.q <= 0) {
+            continue;
+        }
 
         epochs.push_back(ep);
-        if (ep.q == 1) ++fixedCount;
-        if (ep.q < bestQ) bestQ = ep.q;
+        if (ep.q == 1) {
+            ++fixedCount;
+        }
+        if (ep.q < bestQ) {
+            bestQ = ep.q;
+        }
     }
 
     if (epochs.empty()) {
@@ -178,7 +196,9 @@ PpkPointResult parsePosContent(const QString& content) {
             break;
         }
     }
-    if (!chosen) chosen = &epochs.back();
+    if (!chosen) {
+        chosen = &epochs.back();
+    }
 
     result.ok = true;
     result.lat = chosen->lat;

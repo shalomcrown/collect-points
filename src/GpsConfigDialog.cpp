@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QSizePolicy>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -21,6 +22,8 @@ namespace {
 
 constexpr int kSourceInternal = 0;
 constexpr int kSourceExternal = 1;
+constexpr int kSourceTcp = 2;
+constexpr int kSourceUdp = 3;
 
 }  // namespace
 
@@ -32,8 +35,16 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
     m_sourceCombo = new QComboBox(this);
     m_sourceCombo->addItem(tr("Internal device"), kSourceInternal);
     m_sourceCombo->addItem(tr("External serial device"), kSourceExternal);
-    m_sourceCombo->setCurrentIndex(current.source == GpsConfig::Source::ExternalSerial ? kSourceExternal
-                                                                                       : kSourceInternal);
+    m_sourceCombo->addItem(tr("External TCP (IP:port)"), kSourceTcp);
+    m_sourceCombo->addItem(tr("External UDP (port)"), kSourceUdp);
+    int sourceIndex = kSourceInternal;
+    switch (current.source) {
+        case GpsConfig::Source::ExternalSerial: sourceIndex = kSourceExternal; break;
+        case GpsConfig::Source::ExternalTcp: sourceIndex = kSourceTcp; break;
+        case GpsConfig::Source::ExternalUdp: sourceIndex = kSourceUdp; break;
+        case GpsConfig::Source::Internal: sourceIndex = kSourceInternal; break;
+    }
+    m_sourceCombo->setCurrentIndex(sourceIndex);
 
     m_deviceCombo = new QComboBox(this);
     m_deviceCombo->setEditable(true);
@@ -61,7 +72,16 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
         }
     }
     const int baudIndex = m_baudCombo->findData(current.baudRate);
-    if (baudIndex >= 0) m_baudCombo->setCurrentIndex(baudIndex);
+    if (baudIndex >= 0) {
+        m_baudCombo->setCurrentIndex(baudIndex);
+    }
+
+    m_hostEdit = new QLineEdit(current.networkHost, this);
+    m_hostEdit->setPlaceholderText(tr("IP address or hostname (e.g. 192.168.1.50)"));
+
+    m_portSpin = new QSpinBox(this);
+    m_portSpin->setRange(1, 65535);
+    m_portSpin->setValue(current.networkPort > 0 && current.networkPort <= 65535 ? current.networkPort : 4001);
 
     m_tokenEdit = new QLineEdit(current.assistNowToken, this);
     m_tokenEdit->setPlaceholderText(tr("Optional u-blox AssistNow token"));
@@ -77,6 +97,8 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
     form->addRow(tr("Serial device:"), deviceRow);
     form->addRow(QString(), m_autoBaudCheck);
     form->addRow(tr("Baud rate:"), m_baudCombo);
+    form->addRow(tr("Host / IP:"), m_hostEdit);
+    form->addRow(tr("Port:"), m_portSpin);
     form->addRow(tr("A-GPS token:"), m_tokenEdit);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -118,12 +140,17 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
 //================================================================================
 GpsConfig GpsConfigDialog::config() const {
     GpsConfig config;
-    config.source = m_sourceCombo->currentData().toInt() == kSourceExternal
-                            ? GpsConfig::Source::ExternalSerial
-                            : GpsConfig::Source::Internal;
+    switch (m_sourceCombo->currentData().toInt()) {
+        case kSourceExternal: config.source = GpsConfig::Source::ExternalSerial; break;
+        case kSourceTcp: config.source = GpsConfig::Source::ExternalTcp; break;
+        case kSourceUdp: config.source = GpsConfig::Source::ExternalUdp; break;
+        default: config.source = GpsConfig::Source::Internal; break;
+    }
     config.devicePath = m_deviceCombo->currentText().trimmed();
     config.autoBaud = m_autoBaudCheck->isChecked();
     config.baudRate = m_baudCombo->currentData().toInt();
+    config.networkHost = m_hostEdit->text().trimmed();
+    config.networkPort = m_portSpin->value();
     config.assistNowToken = m_tokenEdit->text().trimmed();
     return config;
 }
@@ -157,16 +184,28 @@ void GpsConfigDialog::refreshDevices() {
 
 //================================================================================
 void GpsConfigDialog::updateEnabledState() {
-    const bool external = m_sourceCombo->currentData().toInt() == kSourceExternal;
+    const int src = m_sourceCombo->currentData().toInt();
+    const bool externalSerial = (src == kSourceExternal);
+    const bool externalTcp = (src == kSourceTcp);
+    const bool externalUdp = (src == kSourceUdp);
+    const bool networkActive = externalTcp || externalUdp;
     const bool supported = SerialGpsReader::isSupported();
-    const bool serialActive = external && supported;
+    const bool serialActive = externalSerial && supported;
 
     m_deviceCombo->setEnabled(serialActive);
     m_autoBaudCheck->setEnabled(serialActive);
     m_baudCombo->setEnabled(serialActive && !m_autoBaudCheck->isChecked());
-    m_tokenEdit->setEnabled(serialActive);
+    m_hostEdit->setEnabled(networkActive);
+    m_portSpin->setEnabled(networkActive);
+    m_tokenEdit->setEnabled(serialActive || networkActive);
 
-    if (!supported) {
+    if (externalTcp) {
+        m_hostEdit->setPlaceholderText(tr("IP address or hostname (e.g. 192.168.1.50)"));
+        m_noteLabel->setText(tr("Connects to a serial-to-Ethernet TCP stream carrying NMEA, UBX, SBF or NovAtel frames."));
+    } else if (externalUdp) {
+        m_hostEdit->setPlaceholderText(tr("Optional sender IP filter (leave blank for any)"));
+        m_noteLabel->setText(tr("Listens for UDP datagrams on the specified port. Optionally enter a sender IP to filter."));
+    } else if (externalSerial && !supported) {
         m_noteLabel->setText(tr("External serial GPS is not available on this platform yet. "
                                 "Windows COM port support is not implemented yet."));
     } else if (m_autoBaudCheck->isChecked() && serialActive) {

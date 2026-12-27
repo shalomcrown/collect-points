@@ -517,9 +517,15 @@ void PpkProcessDialog::startProcessing() {
     QDateTime maxUtc;
     for (int row : selectedRows) {
         const QDateTime dt = QDateTime::fromString(m_points[row].timestampUtc, Qt::ISODate).toUTC();
-        if (!dt.isValid()) continue;
-        if (!minUtc.isValid() || dt < minUtc) minUtc = dt;
-        if (!maxUtc.isValid() || dt > maxUtc) maxUtc = dt;
+        if (!dt.isValid()) {
+            continue;
+        }
+        if (!minUtc.isValid() || dt < minUtc) {
+            minUtc = dt;
+        }
+        if (!maxUtc.isValid() || dt > maxUtc) {
+            maxUtc = dt;
+        }
     }
     if (!minUtc.isValid()) {
         QMessageBox::warning(this, tr("CORS Download"), tr("Selected points do not have valid UTC timestamps."));
@@ -540,7 +546,9 @@ void PpkProcessDialog::startProcessing() {
 //================================================================================
 void PpkProcessDialog::cancelProcessing() {
     m_cancelRequested = true;
-    if (m_downloader) m_downloader->cancel();
+    if (m_downloader) {
+        m_downloader->cancel();
+    }
 }
 
 //================================================================================
@@ -565,7 +573,9 @@ void PpkProcessDialog::runSolverBatch(const PpkBaseInput& base) {
     m_workerThread = QThread::create([this, batch, base]() {
         const PpkOptions opts;
         for (int i = 0; i < batch.size(); ++i) {
-            if (m_cancelRequested) break;
+            if (m_cancelRequested) {
+                break;
+            }
             const int row = batch[i].first;
             const PointRecord point = batch[i].second;
             QMetaObject::invokeMethod(
@@ -594,7 +604,9 @@ void PpkProcessDialog::runSolverBatch(const PpkBaseInput& base) {
 
 //================================================================================
 void PpkProcessDialog::onPointProcessed(int row, const PpkPointResult& result) {
-    if (row < 0 || row >= m_points.size()) return;
+    if (row < 0 || row >= m_points.size()) {
+        return;
+    }
     const qint64 id = m_points[row].id;
 
     if (result.ok) {
@@ -626,7 +638,9 @@ void PpkProcessDialog::applyResults() {
     int saved = 0;
     QString lastError;
     for (PointRecord& r : m_points) {
-        if (!m_results.contains(r.id)) continue;
+        if (!m_results.contains(r.id)) {
+            continue;
+        }
         const PpkPointResult& res = m_results[r.id];
         r.ppkLat = res.lat;
         r.ppkLon = res.lon;

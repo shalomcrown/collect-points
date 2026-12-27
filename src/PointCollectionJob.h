@@ -85,8 +85,10 @@ private:
     void onTick();
     void sendSerialCommands(const std::vector<std::vector<std::uint8_t>>& commands);
     void startSeptentrioPpk(const QString& port);
+    bool localAveragingDone(double elapsedSeconds) const;
     void stopHardwareModes();
-    void finalizeAndEmit();
+    void finalizeAndEmit(const QString& stopReason);
+    QString localStopReason(double elapsedSeconds) const;
 
     CollectionOptions m_options;
     SerialGpsReader* m_serial = nullptr;
@@ -107,4 +109,5 @@ private:
     QFile m_ppkFile;
     QString m_ppkPath;
     qint64 m_ppkBytes = 0;
+    int m_ppkEpochs = 0;
 };

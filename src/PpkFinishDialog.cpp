@@ -27,7 +27,9 @@ namespace {
 #ifdef Q_OS_ANDROID
 //================================================================================
 void shareFilesOnAndroid(const QStringList& paths, const QString& mimeType, const QString& title) {
-    if (paths.isEmpty()) return;
+    if (paths.isEmpty()) {
+        return;
+    }
     const QJniObject activity = QNativeInterface::QAndroidApplication::context();
     const QJniObject jMime = QJniObject::fromString(mimeType);
     const QJniObject jTitle = QJniObject::fromString(title);
@@ -65,8 +67,12 @@ void shareFilesOnAndroid(const QStringList& paths, const QString& mimeType, cons
 
 //================================================================================
 QString formatFileSize(qint64 bytes) {
-    if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
-    if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+    if (bytes < 1024) {
+        return QStringLiteral("%1 B").arg(bytes);
+    }
+    if (bytes < 1024 * 1024) {
+        return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+    }
     return QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 2);
 }
 
@@ -94,9 +100,13 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
     }
     if (record.avgHStdM || record.avgVStdM) {
         QString sd;
-        if (record.avgHStdM) sd += tr("H: %1 m").arg(*record.avgHStdM, 0, 'f', 3);
+        if (record.avgHStdM) {
+            sd += tr("H: %1 m").arg(*record.avgHStdM, 0, 'f', 3);
+        }
         if (record.avgVStdM) {
-            if (!sd.isEmpty()) sd += QStringLiteral("   ");
+            if (!sd.isEmpty()) {
+                sd += QStringLiteral("   ");
+            }
             sd += tr("V: %1 m").arg(*record.avgVStdM, 0, 'f', 3);
         }
         form->addRow(tr("Averaging SD:"), new QLabel(sd, this));
@@ -107,6 +117,22 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
             acc += tr("   V: %1 m").arg(*record.vAccM, 0, 'f', 3);
         }
         form->addRow(tr("GPS accuracy:"), new QLabel(acc, this));
+    }
+
+    if (record.collectElapsedS) {
+        QString collected = tr("%1 of %2 s").arg(*record.collectElapsedS).arg(record.collectMaxS.value_or(0));
+        if (record.collectSamples) {
+            collected += tr(", %1 fixes").arg(*record.collectSamples);
+        }
+        form->addRow(tr("Collected:"), new QLabel(collected, this));
+        form->addRow(tr("Stopped:"), new QLabel(stopReasonDisplayName(record.stopReason), this));
+    }
+    if (record.collectStopBelowM) {
+        QString limit = tr("%1 m").arg(*record.collectStopBelowM, 0, 'f', 3);
+        if (record.collectWindowS) {
+            limit += tr(" after %1 s").arg(*record.collectWindowS);
+        }
+        form->addRow(tr("Stop early below:"), new QLabel(limit, this));
     }
 
     const QFileInfo rawInfo(record.ppkFile);
@@ -124,6 +150,13 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
     layout->setContentsMargins(20, 12, 20, 20);
 #endif
     layout->addLayout(form);
+    const QStringList warnings = collectionWarnings(record);
+    if (!warnings.isEmpty()) {
+        auto* warningLabel = new QLabel(QStringLiteral("⚠ ") + warnings.join(QStringLiteral("\n⚠ ")), this);
+        warningLabel->setWordWrap(true);
+        warningLabel->setStyleSheet(QStringLiteral("color: #c62828; font-weight: bold;"));
+        layout->addWidget(warningLabel);
+    }
     layout->addWidget(m_statusLabel);
 
     auto* buttons = new QVBoxLayout;
@@ -163,7 +196,9 @@ void PpkFinishDialog::exportRawFile() {
     const QString dest = QFileDialog::getSaveFileName(
             this, tr("Export Raw PPK File"), defaultDest,
             tr("GNSS Raw (*.%1);;All files (*)").arg(info.suffix()));
-    if (dest.isEmpty()) return;
+    if (dest.isEmpty()) {
+        return;
+    }
 
     QFile::remove(dest);
     if (!QFile::copy(m_record.ppkFile, dest)) {
@@ -181,7 +216,9 @@ void PpkFinishDialog::convertToRinex() {
     outDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/rinex");
 #else
     outDir = QFileDialog::getExistingDirectory(this, tr("Select Folder for RINEX 3.04 Files"), QDir::homePath());
-    if (outDir.isEmpty()) return;
+    if (outDir.isEmpty()) {
+        return;
+    }
 #endif
 
     std::optional<GeoCoord> approx;

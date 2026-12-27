@@ -36,7 +36,9 @@ namespace HatanakaDecoder {
 //================================================================================
 bool isCompressedObsFile(const QString& path) {
     const QString ext = QFileInfo(path).suffix().toLower();
-    if (ext == QStringLiteral("crx")) return true;
+    if (ext == QStringLiteral("crx")) {
+        return true;
+    }
     static const QRegularExpression re(QStringLiteral("^\\d{2}d$"));
     return re.match(ext).hasMatch();
 }
@@ -60,13 +62,17 @@ bool decompressFile(const QString& inPath, const QString& outPath, QString* erro
 
     FILE* in = openFile(inPath, "rb");
     if (!in) {
-        if (error) *error = QStringLiteral("Could not open %1").arg(inPath);
+        if (error) {
+            *error = QStringLiteral("Could not open %1").arg(inPath);
+        }
         return false;
     }
     FILE* out = openFile(outPath, "wb");
     if (!out) {
         std::fclose(in);
-        if (error) *error = QStringLiteral("Could not create %1").arg(outPath);
+        if (error) {
+            *error = QStringLiteral("Could not create %1").arg(outPath);
+        }
         return false;
     }
 

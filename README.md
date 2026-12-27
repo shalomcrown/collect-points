@@ -45,8 +45,10 @@ Choose how to save the point:
 
 - **Use map coordinates**: saves the `+` position (GPS fields are left empty).
 - **Use current coordinates**: saves the current GPS position.
-- **Local averaging / Device averaging**: averages fixes over time and stores the final horizontal and vertical standard deviations.
+- **Local averaging / Device averaging**: averages fixes over time and stores the final horizontal and vertical standard deviations. Local averaging runs for the max time, and stops early only when both the SD and the receiver's horizontal accuracy are at or below **Stop early below**.
 - **PPK recording**: records raw GNSS observations to a local file for post-processing.
+
+While collecting, the banner shows the receiver's horizontal accuracy next to the SD. It warns when the accuracy is worse than 3 m, or when no raw observations have arrived after 10 seconds of PPK recording. A small SD with poor accuracy means the fixes agree with each other but may all be off. The settings, duration, number of fixes and stop reason are saved with the point and included in the CSV export.
 
 Each GPS-based point stores the telemetry available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP.
 

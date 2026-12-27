@@ -4,10 +4,15 @@
 #include "PointCollectionJob.h"
 #include "PointDatabase.h"
 #include "RinexConverter.h"
+#include "SerialGpsReader.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QHostAddress>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -235,7 +240,7 @@ TEST(GnssCmdTest, BuildsValidUbxAndPpkCommands) {
 
     EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Ubx).size(), 4u);
     EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::NovatelBinary).size(), 2u);
-    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Sbf, "USB1").size(), 1u);
+    EXPECT_EQ(GnssCmd::enableFixCommands(GnssProtocol::Sbf, "USB1").size(), 2u);
     EXPECT_EQ(GnssCmd::forceEnableFixCommands(GnssProtocol::Sbf, "USB1").size(), 2u);
 
     const auto ubxSeed = GnssCmd::timeAndPositionSeedCommands(
@@ -321,6 +326,12 @@ TEST(PointCollectionJobTest, QueuedCompletionWithDeleteLaterAndNestedEventLoopDo
     ASSERT_TRUE(received.avgVStdM.has_value());
     ASSERT_TRUE(received.hAccM.has_value());
     EXPECT_DOUBLE_EQ(*received.hAccM, 1.2);
+    EXPECT_EQ(received.stopReason, StopReason::kManual);
+    EXPECT_EQ(received.collectMaxS, 120);
+    EXPECT_EQ(received.collectStopBelowM, 0.05);
+    EXPECT_EQ(received.collectWindowS, 60);
+    EXPECT_EQ(received.collectSamples, 2);
+    EXPECT_FALSE(received.ppkEpochs.has_value());
 }
 
 //================================================================================
@@ -378,4 +389,154 @@ TEST(PointCollectionJobTest, AbortsLocalAveragingOnStationaryJumpSpoofing) {
     job.onPositionUpdate(32.0953, 34.7818, 25.0, gps);
     EXPECT_FALSE(abortReason.isEmpty());
     EXPECT_FALSE(job.isActive());
+}
+
+namespace {
+
+//================================================================================
+void runEventLoop(int milliseconds) {
+    QEventLoop loop;
+    QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+//================================================================================
+// Feeds steady fixes past the stability window; true if averaging ended before the max time.
+bool stopsEarlyWithAccuracy(double hAccM) {
+    CollectionOptions opts;
+    opts.pointName = QStringLiteral("PT-EARLY");
+    opts.durationSeconds = 120;
+    opts.minDeviationMeters = 0.5;
+    opts.stabilityWindowSeconds = 1;
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.hAccM = hAccM;
+    PointCollectionJob job(opts, nullptr, gps);
+    if (!job.start()) {
+        ADD_FAILURE() << "job did not start";
+        return false;
+    }
+    for (int i = 0; i < 14; ++i) {
+        job.onPositionUpdate(32.0853, 34.7818, 25.0, gps);
+        runEventLoop(100);
+    }
+    return !job.isActive();
+}
+
+//================================================================================
+// Runs PPK against a stand-in Septentrio that, like the real one, ignores commands sent too close together.
+QByteArray acceptedPpkCommands(int cancelAfterMs) {
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost, 0)) {
+        return "listen failed";
+    }
+    QByteArray accepted;
+    QElapsedTimer sinceLast;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        QTcpSocket* client = server.nextPendingConnection();
+        client->write("USB1>\r\n$GPGGA,123519,3205.1180,N,03446.9080,E,1,08,0.9,50.0,M,18.0,M,,*7A\r\n");
+        QObject::connect(client, &QTcpSocket::readyRead, client, [&, client]() {
+            const QByteArray data = client->readAll();
+            if (!sinceLast.isValid() || sinceLast.elapsed() > 100) {
+                accepted += data.left(data.indexOf('\r') + 1);
+            }
+            sinceLast.start();
+        });
+    });
+    SerialGpsReader reader;
+    GpsConfig cfg;
+    cfg.source = GpsConfig::Source::ExternalTcp;
+    cfg.networkHost = QStringLiteral("127.0.0.1");
+    cfg.networkPort = server.serverPort();
+    reader.start(cfg);
+    runEventLoop(200);
+
+    CollectionOptions opts;
+    opts.pointName = QStringLiteral("PT-PPK");
+    opts.averaging = AveragingMode::None;
+    opts.collectPpk = true;
+    PointCollectionJob job(opts, &reader, GpsSnapshot{});
+    QString error;
+    if (!job.start(&error)) {
+        return error.toUtf8();
+    }
+    runEventLoop(cancelAfterMs);
+    job.cancel();
+    runEventLoop(1000);
+    reader.stop();
+    return accepted;
+}
+
+}  // namespace
+
+//================================================================================
+TEST(PointCollectionJobTest, LowSpreadDoesNotStopEarlyWhenReceiverAccuracyIsPoor) {
+    EXPECT_FALSE(stopsEarlyWithAccuracy(10.0));
+    EXPECT_TRUE(stopsEarlyWithAccuracy(0.02));
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, SeptentrioPpkCommandsAreSpacedSoNoneAreDropped) {
+    const QByteArray sent = acceptedPpkCommands(1200);
+    EXPECT_TRUE(sent.contains("setDataInOut,USB1,,+SBF")) << sent.toStdString();
+    EXPECT_TRUE(sent.contains("setSBFOutput,Stream10,USB1,rinex,sec1")) << sent.toStdString();
+    EXPECT_TRUE(sent.contains("exeSBFOnce,USB1")) << sent.toStdString();
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, CancellingPpkDropsStartCommandsNotYetSent) {
+    const QByteArray sent = acceptedPpkCommands(150);
+    EXPECT_FALSE(sent.contains("rinex")) << sent.toStdString();
+    EXPECT_TRUE(sent.contains("setSBFOutput,Stream10,USB1,none")) << sent.toStdString();
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, ProgressShowsAccuracyAndStopReasonIsMaxTime) {
+    CollectionOptions opts;
+    opts.pointName = QStringLiteral("PT-MAX");
+    opts.durationSeconds = 1;
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.hAccM = 10.45;
+    PointCollectionJob job(opts, nullptr, gps);
+    QString summary;
+    PointRecord received;
+    QObject::connect(&job, &PointCollectionJob::progressChanged,
+                     [&](const CollectionProgress& p) { summary = p.summary; });
+    QObject::connect(&job, &PointCollectionJob::completed,
+                     [&](const PointRecord& record, GnssProtocol) { received = record; });
+    ASSERT_TRUE(job.start());
+    EXPECT_TRUE(summary.contains(QStringLiteral("HAcc 10.45 m ⚠ poor"))) << summary.toStdString();
+    runEventLoop(2300);
+    EXPECT_FALSE(job.isActive());
+    EXPECT_EQ(received.stopReason, StopReason::kMaxTime);
+}
+
+//================================================================================
+TEST(GnssRawObservationTest, RecognisesOnlyFramesWithObservations) {
+    const auto check = [](GnssProtocol protocol, const std::vector<std::uint8_t>& frame) {
+        return GnssCmd::isRawObservation(protocol, frame.data(), frame.size());
+    };
+    std::vector<std::uint8_t> sbf(20, 0);
+    sbf[4] = 0xBB;  // 4027 = 0x0FBB, MeasEpoch
+    sbf[5] = 0x0F;
+    EXPECT_FALSE(check(GnssProtocol::Sbf, sbf));  // no satellites
+    sbf[14] = 5;
+    EXPECT_TRUE(check(GnssProtocol::Sbf, sbf));
+    sbf[4] = 0xA7;  // 4007, PVTGeodetic
+    EXPECT_FALSE(check(GnssProtocol::Sbf, sbf));
+
+    std::vector<std::uint8_t> rawx(16, 0);
+    EXPECT_FALSE(check(GnssProtocol::Ubx, GnssCmd::ubxFrame(0x02, 0x15, rawx)));
+    rawx[11] = 5;
+    EXPECT_TRUE(check(GnssProtocol::Ubx, GnssCmd::ubxFrame(0x02, 0x15, rawx)));
+    EXPECT_FALSE(check(GnssProtocol::Ubx, GnssCmd::ubxFrame(0x01, 0x07, rawx)));
+
+    std::vector<std::uint8_t> novatel(36, 0);
+    novatel[3] = 28;
+    novatel[4] = 140;
+    EXPECT_FALSE(check(GnssProtocol::NovatelBinary, novatel));
+    novatel[28] = 5;
+    EXPECT_TRUE(check(GnssProtocol::NovatelBinary, novatel));
+    EXPECT_FALSE(check(GnssProtocol::NovatelBinary, {0xAA, 0x44}));
 }

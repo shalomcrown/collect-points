@@ -315,7 +315,9 @@ void MapWidget::paintEvent(QPaintEvent*) {
     }
 
     auto drawWrappedPill = [&](const QString& text, int maxPillWidth, int y, bool anchorBottom) {
-        if (text.isEmpty() || maxPillWidth < 40) return;
+        if (text.isEmpty() || maxPillWidth < 40) {
+            return;
+        }
         constexpr int kPadX = 10;
         constexpr int kPadY = 4;
         const int maxTextW = std::max(20, maxPillWidth - 2 * kPadX);

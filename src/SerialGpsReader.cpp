@@ -2,9 +2,12 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QHostAddress>
 #include <QMetaObject>
 #include <QSocketNotifier>
+#include <QTcpSocket>
 #include <QTimer>
+#include <QUdpSocket>
 
 #include <algorithm>
 
@@ -48,10 +51,14 @@ speed_t speedForBaud(int baud) {
 //================================================================================
 bool configurePort(int fd, int baud) {
     const speed_t speed = speedForBaud(baud);
-    if (speed == B0) return false;
+    if (speed == B0) {
+        return false;
+    }
 
     termios tio{};
-    if (tcgetattr(fd, &tio) != 0) return false;
+    if (tcgetattr(fd, &tio) != 0) {
+        return false;
+    }
 
     cfmakeraw(&tio);
     tio.c_cflag |= static_cast<tcflag_t>(CLOCAL | CREAD | CS8);
@@ -85,11 +92,21 @@ QString deviceHintFromName(const QString& path) {
     if (lower.contains(QStringLiteral("u-blox")) || lower.contains(QStringLiteral("ublox"))) {
         return QStringLiteral("u-blox");
     }
-    if (lower.contains(QStringLiteral("septentrio"))) return QStringLiteral("Septentrio");
-    if (lower.contains(QStringLiteral("novatel"))) return QStringLiteral("NovAtel");
-    if (lower.contains(QStringLiteral("prolific"))) return QStringLiteral("Prolific");
-    if (lower.contains(QStringLiteral("ftdi"))) return QStringLiteral("FTDI");
-    if (lower.contains(QStringLiteral("cp210"))) return QStringLiteral("CP210x");
+    if (lower.contains(QStringLiteral("septentrio"))) {
+        return QStringLiteral("Septentrio");
+    }
+    if (lower.contains(QStringLiteral("novatel"))) {
+        return QStringLiteral("NovAtel");
+    }
+    if (lower.contains(QStringLiteral("prolific"))) {
+        return QStringLiteral("Prolific");
+    }
+    if (lower.contains(QStringLiteral("ftdi"))) {
+        return QStringLiteral("FTDI");
+    }
+    if (lower.contains(QStringLiteral("cp210"))) {
+        return QStringLiteral("CP210x");
+    }
     if (lower.contains(QStringLiteral("ch340")) || lower.contains(QStringLiteral("ch341"))) {
         return QStringLiteral("CH340");
     }
@@ -125,10 +142,18 @@ SerialGpsReader::SerialGpsReader(QObject* parent)
           m_fixReceivedSinceLock = true;
           m_fixWatchdogTimer->stop();
           emit positionUpdated(fix.lat, fix.lon, fix.altitudeMsl, fix.horizontalAccuracyMeters);
+          if (fix.fixedPositionMode && !m_fixedModeNotified) {
+              m_fixedModeNotified = true;
+              emit fixedModeDetected(fix.protocol);
+          }
       }) {
     m_fixWatchdogTimer->setSingleShot(true);
     m_fixWatchdogTimer->setInterval(5000);
     connect(m_fixWatchdogTimer, &QTimer::timeout, this, &SerialGpsReader::onFixWatchdogTimeout);
+    m_sbfQueryTimer = new QTimer(this);
+    m_sbfQueryTimer->setSingleShot(true);
+    m_sbfQueryTimer->setInterval(3000);
+    connect(m_sbfQueryTimer, &QTimer::timeout, this, &SerialGpsReader::finishSbfOutput);
     m_parser.setAveragingHandler([this](const GnssAveragingStatus& status) {
         emit averagingStatusUpdated(status);
     });
@@ -204,7 +229,9 @@ QStringList SerialGpsReader::availableDevices() {
         const jsize len = env->GetArrayLength(jarr);
         for (jsize i = 0; i < len; ++i) {
             QJniObject item(env->GetObjectArrayElement(jarr, i));
-            if (item.isValid()) devices << item.toString();
+            if (item.isValid()) {
+                devices << item.toString();
+            }
         }
     }
 #endif
@@ -213,6 +240,9 @@ QStringList SerialGpsReader::availableDevices() {
 
 //================================================================================
 bool SerialGpsReader::isRunning() const {
+    if (m_tcpSocket != nullptr || m_udpSocket != nullptr) {
+        return true;
+    }
 #ifdef Q_OS_ANDROID
     return m_androidOpen || (m_permissionTimer && m_permissionTimer->isActive());
 #else
@@ -222,9 +252,29 @@ bool SerialGpsReader::isRunning() const {
 
 //================================================================================
 bool SerialGpsReader::write(const QByteArray& data) {
-    if (data.isEmpty()) return true;
+    if (data.isEmpty()) {
+        return true;
+    }
+    if (m_tcpSocket != nullptr) {
+        if (m_tcpSocket->state() != QAbstractSocket::ConnectedState) {
+            return false;
+        }
+        return m_tcpSocket->write(data) == data.size();
+    }
+    if (m_udpSocket != nullptr) {
+        if (m_networkHost.isEmpty() || m_networkPort <= 0) {
+            return false;
+        }
+        const QHostAddress addr(m_networkHost);
+        if (addr.isNull()) {
+            return false;
+        }
+        return m_udpSocket->writeDatagram(data, addr, static_cast<quint16>(m_networkPort)) == data.size();
+    }
 #ifdef POINT_COLLECTOR_SERIAL_POSIX
-    if (m_fd < 0) return false;
+    if (m_fd < 0) {
+        return false;
+    }
     const char* ptr = data.constData();
     qsizetype remaining = data.size();
     while (remaining > 0) {
@@ -240,10 +290,14 @@ bool SerialGpsReader::write(const QByteArray& data) {
     }
     return true;
 #elif defined(Q_OS_ANDROID)
-    if (!m_androidOpen) return false;
+    if (!m_androidOpen) {
+        return false;
+    }
     QJniEnvironment env;
     jbyteArray jbytes = env->NewByteArray(static_cast<jsize>(data.size()));
-    if (!jbytes) return false;
+    if (!jbytes) {
+        return false;
+    }
     env->SetByteArrayRegion(jbytes, 0, static_cast<jsize>(data.size()),
                             reinterpret_cast<const jbyte*>(data.constData()));
     const jint written = QJniObject::callStaticMethod<jint>(
@@ -260,6 +314,13 @@ bool SerialGpsReader::write(const QByteArray& data) {
 bool SerialGpsReader::start(const GpsConfig& config) {
     stop();
 
+    if (config.source == GpsConfig::Source::ExternalTcp) {
+        return startTcp(config.networkHost.trimmed(), config.networkPort);
+    }
+    if (config.source == GpsConfig::Source::ExternalUdp) {
+        return startUdp(config.networkHost.trimmed(), config.networkPort);
+    }
+
 #if !defined(POINT_COLLECTOR_SERIAL_POSIX) && !defined(Q_OS_ANDROID)
     Q_UNUSED(config);
     emit statusChanged(tr("External serial GPS is not available on this platform yet"));
@@ -275,7 +336,9 @@ bool SerialGpsReader::start(const GpsConfig& config) {
     m_locked = false;
     m_fixReceivedSinceLock = false;
     m_nativeFixesRequested = false;
-    if (m_fixWatchdogTimer) m_fixWatchdogTimer->stop();
+    if (m_fixWatchdogTimer) {
+        m_fixWatchdogTimer->stop();
+    }
     m_sweep = m_autoBaud ? GpsConfig::baudSearchSequence() : std::vector<int>{config.baudRate};
     m_sweepIndex = 0;
 
@@ -344,6 +407,29 @@ bool SerialGpsReader::start(const GpsConfig& config) {
 //================================================================================
 void SerialGpsReader::stop() {
     m_dwellTimer->stop();
+    if (m_reconnectTimer) {
+        m_reconnectTimer->stop();
+    }
+    if (m_tcpSocket) {
+        m_tcpSocket->disconnect(this);
+        m_tcpSocket->abort();
+        m_tcpSocket->deleteLater();
+        m_tcpSocket = nullptr;
+    }
+    if (m_udpSocket) {
+        m_udpSocket->disconnect(this);
+        m_udpSocket->close();
+        m_udpSocket->deleteLater();
+        m_udpSocket = nullptr;
+    }
+    m_networkHost.clear();
+    m_networkPort = 0;
+    m_networkRateLabel.clear();
+    m_septentrioPort.clear();
+    m_sbfQueryTimer->stop();
+    m_sbfQueryActive = false;
+    m_sbfOutputAdded = false;
+    m_fixedModeNotified = false;
     if (m_notifier) {
         m_notifier->setEnabled(false);
         m_notifier->deleteLater();
@@ -356,7 +442,9 @@ void SerialGpsReader::stop() {
         m_fd = -1;
     }
 #ifdef Q_OS_ANDROID
-    if (m_permissionTimer) m_permissionTimer->stop();
+    if (m_permissionTimer) {
+        m_permissionTimer->stop();
+    }
     m_stopReader.store(true);
     if (m_readerThread.joinable()) {
         m_readerThread.join();
@@ -369,7 +457,9 @@ void SerialGpsReader::stop() {
     m_locked = false;
     m_fixReceivedSinceLock = false;
     m_nativeFixesRequested = false;
-    if (m_fixWatchdogTimer) m_fixWatchdogTimer->stop();
+    if (m_fixWatchdogTimer) {
+        m_fixWatchdogTimer->stop();
+    }
     m_parser.reset();
 }
 
@@ -430,9 +520,15 @@ GnssProtocol SerialGpsReader::primaryProtocol() const {
         return detected;
     }
     const QString hint = deviceHintFromName(m_devicePath);
-    if (hint == QStringLiteral("u-blox")) return GnssProtocol::Ubx;
-    if (hint == QStringLiteral("Septentrio")) return GnssProtocol::Sbf;
-    if (hint == QStringLiteral("NovAtel")) return GnssProtocol::NovatelBinary;
+    if (hint == QStringLiteral("u-blox")) {
+        return GnssProtocol::Ubx;
+    }
+    if (hint == QStringLiteral("Septentrio")) {
+        return GnssProtocol::Sbf;
+    }
+    if (hint == QStringLiteral("NovAtel")) {
+        return GnssProtocol::NovatelBinary;
+    }
     return detected;
 }
 
@@ -457,19 +553,139 @@ void SerialGpsReader::lockBaudRate() {
 
 //================================================================================
 void SerialGpsReader::onFixWatchdogTimeout() {
-    if (!m_locked || m_fixReceivedSinceLock) return;
-    const GnssProtocol proto = primaryProtocol();
-    if (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary && proto != GnssProtocol::Sbf) {
+    if (!m_locked || m_fixReceivedSinceLock) {
         return;
     }
-    for (const auto& cmd : GnssCmd::forceEnableFixCommands(proto, detectedSeptentrioPort().toStdString())) {
-        write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+    const bool network = m_tcpSocket || m_udpSocket;
+    if (network && !m_networkProbed) {
+        m_networkProbed = true;
+        if (!sendCommands(GnssCmd::probeCommands())) {
+            emit statusChanged(tr("No position data, and no way to send commands to the receiver. "
+                                  "For UDP, enter the receiver's IP address."));
+            return;
+        }
+        emit statusChanged(tr("No position data yet, identifying the receiver..."));
+        m_fixWatchdogTimer->start();
+        return;
+    }
+
+    const GnssProtocol proto = primaryProtocol();
+    if (proto == GnssProtocol::Sbf) {
+        if (m_sbfOutputAdded) {
+            emit statusChanged(tr("Receiver is set up, waiting for a position fix"));
+        } else if (!detectedSeptentrioPort().isEmpty()) {
+            requestSbfOutput();
+        }
+        return;
+    }
+    if (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary) {
+        if (network) {
+            emit statusChanged(tr("No position data, and the receiver did not identify itself"));
+        }
+        return;
+    }
+    sendCommands(GnssCmd::forceEnableFixCommands(proto));
+}
+
+//================================================================================
+void SerialGpsReader::setFixTimeout(int milliseconds) {
+    m_fixWatchdogTimer->setInterval(milliseconds);
+}
+
+//================================================================================
+bool SerialGpsReader::switchToRoverMode() {
+    const auto cmds = GnssCmd::switchToRoverCommands(primaryProtocol());
+    if (cmds.empty()) {
+        return false;
+    }
+    const bool ok = sendCommands(cmds);
+    if (ok) {
+        emit statusChanged(tr("Switched receiver to Rover mode"));
+    }
+    return ok;
+}
+
+//================================================================================
+bool SerialGpsReader::sendCommands(const std::vector<std::vector<std::uint8_t>>& commands) {
+    for (const auto& cmd : commands) {
+        if (!write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//================================================================================
+// A network receiver may be serving others, so it is only sent commands if no fix arrives.
+void SerialGpsReader::beginNetworkFixSearch() {
+    m_parser.reset();
+    m_septentrioPort.clear();
+    m_fixReceivedSinceLock = false;
+    m_nativeFixesRequested = false;
+    m_networkProbed = false;
+    m_sbfQueryActive = false;
+    m_sbfOutputAdded = false;
+    m_fixedModeNotified = false;
+    m_sbfQueryTimer->stop();
+    m_fixWatchdogTimer->start();
+}
+
+//================================================================================
+// Reads which SBF streams are in use, so that adding ours never replaces one of them.
+void SerialGpsReader::requestSbfOutput() {
+    if (m_sbfQueryActive) {
+        return;
+    }
+    m_sbfReply.clear();
+    m_sbfQueryActive = write(QByteArrayLiteral("getSBFOutput\r\n"));
+    if (m_sbfQueryActive) {
+        m_sbfQueryTimer->start();
+    }
+}
+
+//================================================================================
+void SerialGpsReader::finishSbfOutput() {
+    m_sbfQueryActive = false;
+    m_sbfQueryTimer->stop();
+    const std::string port = m_septentrioPort.toStdString();
+    const auto stream = GnssCmd::chooseSbfStream(m_sbfReply.toStdString(), port);
+    m_sbfReply.clear();
+    if (!stream) {
+        emit statusChanged(tr("Could not find a free SBF stream on the receiver; its settings were not changed"));
+        return;
+    }
+    const auto cmds = GnssCmd::enableFixCommands(GnssProtocol::Sbf, port, *stream);
+    if (cmds.empty()) {
+        return;
+    }
+    // Send setDataInOut first; Septentrio's CLI can drop a second command sent in the same burst.
+    m_sbfOutputAdded = write(QByteArray(reinterpret_cast<const char*>(cmds[0].data()),
+                                        static_cast<int>(cmds[0].size())));
+    if (m_sbfOutputAdded && cmds.size() > 1) {
+        const std::vector<std::vector<std::uint8_t>> rest(cmds.begin() + 1, cmds.end());
+        QTimer::singleShot(250, this, [this, rest]() {
+            if (isRunning() && m_locked) {
+                sendCommands(rest);
+            }
+        });
+    }
+    if (m_sbfOutputAdded) {
+        emit statusChanged(tr("Added position output to %1 (SBF stream %2)").arg(m_septentrioPort).arg(*stream));
+        if (!m_fixReceivedSinceLock) {
+            m_fixWatchdogTimer->start();
+        }
     }
 }
 
 //================================================================================
 void SerialGpsReader::maybeEnableNativeFixes() {
-    if (!m_locked || m_nativeFixesRequested) return;
+    if (!m_locked || m_nativeFixesRequested) {
+        return;
+    }
+    const bool network = m_tcpSocket || m_udpSocket;
+    if (network && (!m_networkProbed || m_fixReceivedSinceLock)) {
+        return;
+    }
     const GnssProtocol proto = primaryProtocol();
     if (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary && proto != GnssProtocol::Sbf) {
         return;
@@ -479,10 +695,13 @@ void SerialGpsReader::maybeEnableNativeFixes() {
         return;
     }
     m_nativeFixesRequested = true;
-    for (const auto& cmd : GnssCmd::enableFixCommands(proto, detectedSeptentrioPort().toStdString())) {
-        write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
+    if (proto == GnssProtocol::Sbf) {
+        requestSbfOutput();
+    } else {
+        sendCommands(GnssCmd::enableFixCommands(proto));
     }
-    if (m_hasApproxPos) {
+    // Do not seed a network receiver: it may be a base station with a surveyed position.
+    if (m_hasApproxPos && !network) {
         const QDateTime utc = QDateTime::currentDateTimeUtc();
         const QDate d = utc.date();
         const QTime t = utc.time();
@@ -507,7 +726,9 @@ void SerialGpsReader::emitHudInfo() {
     const GnssFix& t = m_parser.latestTelemetry();
     GpsHudInfo info;
     info.deviceLabel = protocolDisplayName(m_parser.primaryProtocol(), m_devicePath);
-    if (m_locked && m_baudRate > 0) {
+    if (!m_networkRateLabel.isEmpty()) {
+        info.rateLabel = m_networkRateLabel;
+    } else if (m_locked && m_baudRate > 0) {
         info.rateLabel = QStringLiteral("%1 baud").arg(m_baudRate);
     } else if (m_baudRate > 0) {
         info.rateLabel = QStringLiteral("Trying %1...").arg(m_baudRate);
@@ -528,6 +749,13 @@ void SerialGpsReader::emitHudInfo() {
 //================================================================================
 void SerialGpsReader::feedChunk(const std::uint8_t* data, std::size_t size) {
     const int frames = m_parser.feed(data, size);
+    if (m_sbfQueryActive) {
+        m_sbfReply.append(reinterpret_cast<const char*>(data), static_cast<qsizetype>(size));
+        const qsizetype reply = m_sbfReply.indexOf("$R: getSBFOutput");
+        if (reply >= 0 && m_sbfReply.indexOf(m_septentrioPort.toLatin1() + '>', reply) >= 0) {
+            finishSbfOutput();
+        }
+    }
     if (m_autoBaud && !m_locked &&
         (m_parser.validFrameCount() >= kFramesToLockEarly || !m_septentrioPort.isEmpty())) {
         lockBaudRate();
@@ -552,7 +780,9 @@ void SerialGpsReader::onReadable() {
             feedChunk(chunk, static_cast<std::size_t>(count));
             continue;
         }
-        if (count == 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+        if (count == 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            break;
+        }
 
         emit statusChanged(tr("Lost connection to %1: %2")
                                    .arg(m_devicePath, QString::fromLocal8Bit(std::strerror(errno))));
@@ -579,7 +809,9 @@ void SerialGpsReader::onDwellExpired() {
         stop();
         return;
     }
-    if (!tryBaudRate(m_sweep[m_sweepIndex])) stop();
+    if (!tryBaudRate(m_sweep[m_sweepIndex])) {
+        stop();
+    }
 }
 
 #ifdef Q_OS_ANDROID
@@ -655,3 +887,148 @@ void SerialGpsReader::startAndroidReaderThread() {
     });
 }
 #endif
+
+//================================================================================
+bool SerialGpsReader::startTcp(const QString& host, int port) {
+    if (host.isEmpty() || port <= 0 || port > 65535) {
+        emit statusChanged(tr("Enter a valid TCP host/IP and port (1–65535)"));
+        return false;
+    }
+
+    m_networkHost = host;
+    m_networkPort = port;
+    m_devicePath = QStringLiteral("tcp://%1:%2").arg(host).arg(port);
+    m_networkRateLabel = QStringLiteral("TCP %1:%2 (connecting...)").arg(host).arg(port);
+    m_autoBaud = false;
+    m_locked = true;
+    m_baudRate = 0;
+    m_fixReceivedSinceLock = false;
+    m_nativeFixesRequested = false;
+    m_parser.reset();
+
+    if (!m_reconnectTimer) {
+        m_reconnectTimer = new QTimer(this);
+        m_reconnectTimer->setSingleShot(true);
+        m_reconnectTimer->setInterval(3000);
+        connect(m_reconnectTimer, &QTimer::timeout, this, [this]() {
+            if (m_tcpSocket && !m_networkHost.isEmpty() && m_networkPort > 0) {
+                m_networkRateLabel = QStringLiteral("TCP %1:%2 (reconnecting...)").arg(m_networkHost).arg(m_networkPort);
+                emitHudInfo();
+                m_tcpSocket->connectToHost(m_networkHost, static_cast<quint16>(m_networkPort));
+            }
+        });
+    }
+
+    m_tcpSocket = new QTcpSocket(this);
+    connect(m_tcpSocket, &QTcpSocket::connected, this, [this]() {
+        m_networkRateLabel = QStringLiteral("TCP %1:%2").arg(m_networkHost).arg(m_networkPort);
+        emit statusChanged(tr("Connected to GPS at %1:%2").arg(m_networkHost).arg(m_networkPort));
+        beginNetworkFixSearch();
+        emitHudInfo();
+    });
+    connect(m_tcpSocket, &QTcpSocket::readyRead, this, &SerialGpsReader::onTcpReadyRead);
+    connect(m_tcpSocket, &QTcpSocket::disconnected, this, [this]() {
+        if (!m_tcpSocket) {
+            return;
+        }
+        m_networkRateLabel = QStringLiteral("TCP %1:%2 (disconnected)").arg(m_networkHost).arg(m_networkPort);
+        emit statusChanged(tr("Disconnected from %1:%2, retrying...").arg(m_networkHost).arg(m_networkPort));
+        m_fixWatchdogTimer->stop();
+        m_sbfQueryTimer->stop();
+        m_sbfQueryActive = false;
+        emitHudInfo();
+        m_reconnectTimer->start();
+    });
+    connect(m_tcpSocket, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
+        if (!m_tcpSocket) {
+            return;
+        }
+        const QString err = m_tcpSocket->errorString();
+        m_networkRateLabel = QStringLiteral("TCP error: %1").arg(err);
+        emit statusChanged(tr("TCP GPS error (%1:%2): %3").arg(m_networkHost).arg(m_networkPort).arg(err));
+        emitHudInfo();
+        if (m_tcpSocket->state() == QAbstractSocket::UnconnectedState) {
+            m_reconnectTimer->start();
+        }
+    });
+
+    emit statusChanged(tr("Connecting to GPS at %1:%2...").arg(host).arg(port));
+    emitHudInfo();
+    m_tcpSocket->connectToHost(host, static_cast<quint16>(port));
+    return true;
+}
+
+//================================================================================
+bool SerialGpsReader::startUdp(const QString& host, int port) {
+    if (port <= 0 || port > 65535) {
+        emit statusChanged(tr("Enter a valid UDP port (1–65535)"));
+        return false;
+    }
+
+    m_udpSocket = new QUdpSocket(this);
+    if (!m_udpSocket->bind(QHostAddress::AnyIPv4,
+                           static_cast<quint16>(port),
+                           QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+        const QString err = m_udpSocket->errorString();
+        m_udpSocket->deleteLater();
+        m_udpSocket = nullptr;
+        emit statusChanged(tr("Cannot bind UDP port %1: %2").arg(port).arg(err));
+        return false;
+    }
+
+    m_networkHost = host;
+    m_networkPort = port;
+    m_devicePath = host.isEmpty() ? QStringLiteral("udp://:%1").arg(port)
+                                  : QStringLiteral("udp://%1:%2").arg(host).arg(port);
+    m_networkRateLabel = host.isEmpty() ? QStringLiteral("UDP :%1").arg(port)
+                                        : QStringLiteral("UDP %1:%2").arg(host).arg(port);
+    m_autoBaud = false;
+    m_locked = true;
+    m_baudRate = 0;
+    m_fixReceivedSinceLock = false;
+    m_nativeFixesRequested = false;
+    m_parser.reset();
+
+    connect(m_udpSocket, &QUdpSocket::readyRead, this, &SerialGpsReader::onUdpReadyRead);
+
+    emit statusChanged(tr("Listening for UDP GPS on port %1").arg(port));
+    beginNetworkFixSearch();
+    emitHudInfo();
+    return true;
+}
+
+//================================================================================
+void SerialGpsReader::onTcpReadyRead() {
+    if (!m_tcpSocket) {
+        return;
+    }
+    const QByteArray chunk = m_tcpSocket->readAll();
+    if (!chunk.isEmpty()) {
+        feedChunk(reinterpret_cast<const std::uint8_t*>(chunk.constData()),
+                  static_cast<std::size_t>(chunk.size()));
+    }
+}
+
+//================================================================================
+void SerialGpsReader::onUdpReadyRead() {
+    if (!m_udpSocket) {
+        return;
+    }
+    const QHostAddress filterAddr(m_networkHost);
+    const bool hasFilter = !m_networkHost.isEmpty() && !filterAddr.isNull();
+    while (m_udpSocket->hasPendingDatagrams()) {
+        QByteArray datagram;
+        datagram.resize(static_cast<qsizetype>(m_udpSocket->pendingDatagramSize()));
+        QHostAddress sender;
+        quint16 senderPort = 0;
+        const qint64 n = m_udpSocket->readDatagram(datagram.data(), datagram.size(), &sender, &senderPort);
+        if (n <= 0) {
+            continue;
+        }
+        if (hasFilter && !sender.isEqual(filterAddr, QHostAddress::ConvertV4MappedToIPv4)) {
+            continue;
+        }
+        feedChunk(reinterpret_cast<const std::uint8_t*>(datagram.constData()),
+                  static_cast<std::size_t>(n));
+    }
+}

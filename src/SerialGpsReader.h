@@ -13,7 +13,9 @@
 #endif
 
 class QSocketNotifier;
+class QTcpSocket;
 class QTimer;
+class QUdpSocket;
 
 //================================================================================
 // Reads an external GNSS receiver from a serial port and emits positions.
@@ -39,6 +41,10 @@ public:
 
     GnssProtocol primaryProtocol() const;
 
+    // How long to wait for a fix before asking the receiver for one (default 5 s).
+    void setFixTimeout(int milliseconds);
+    bool switchToRoverMode();
+
     //================================================================================
     QString detectedSeptentrioPort() const { return m_septentrioPort; }
 
@@ -51,15 +57,24 @@ signals:
     void rawFrameReceived(GnssProtocol protocol, const QByteArray& frame);
     void septentrioPortDetected(const QString& port);
     void spoofingDetected(const QString& reason);
+    void fixedModeDetected(GnssProtocol protocol);
 
 private:
     bool tryBaudRate(int baudRate);
+    bool startTcp(const QString& host, int port);
+    bool startUdp(const QString& host, int port);
     void lockBaudRate();
     void maybeEnableNativeFixes();
+    void beginNetworkFixSearch();
+    bool sendCommands(const std::vector<std::vector<std::uint8_t>>& commands);
+    void requestSbfOutput();
+    void finishSbfOutput();
     void onFixWatchdogTimeout();
     void emitHudInfo();
     void feedChunk(const std::uint8_t* data, std::size_t size);
     void onReadable();
+    void onTcpReadyRead();
+    void onUdpReadyRead();
     void onDwellExpired();
 #ifdef Q_OS_ANDROID
     void onAndroidPermissionPoll();
@@ -69,8 +84,20 @@ private:
     int m_fd = -1;
     QString m_devicePath;
     QSocketNotifier* m_notifier = nullptr;
+    QTcpSocket* m_tcpSocket = nullptr;
+    QUdpSocket* m_udpSocket = nullptr;
     QTimer* m_dwellTimer = nullptr;
     QTimer* m_fixWatchdogTimer = nullptr;
+    QTimer* m_reconnectTimer = nullptr;
+    QString m_networkHost;
+    int m_networkPort = 0;
+    QString m_networkRateLabel;
+    bool m_networkProbed = false;
+    QTimer* m_sbfQueryTimer = nullptr;
+    bool m_sbfQueryActive = false;
+    bool m_sbfOutputAdded = false;
+    bool m_fixedModeNotified = false;
+    QByteArray m_sbfReply;
     GnssStreamParser m_parser;
     QString m_septentrioPort;
 

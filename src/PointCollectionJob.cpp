@@ -39,8 +39,12 @@ QString makePpkFilePath(const QString& project, const QString& pointName, GnssPr
 
 //================================================================================
 QString formatBytes(qint64 bytes) {
-    if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
-    if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+    if (bytes < 1024) {
+        return QStringLiteral("%1 B").arg(bytes);
+    }
+    if (bytes < 1024 * 1024) {
+        return QStringLiteral("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+    }
     return QStringLiteral("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 2);
 }
 
@@ -74,7 +78,9 @@ PointCollectionJob::~PointCollectionJob() {
 //================================================================================
 bool PointCollectionJob::start(QString* error) {
     if (m_options.averaging == AveragingMode::None && !m_options.collectPpk) {
-        if (error) *error = QStringLiteral("Choose an averaging mode or enable PPK data collection.");
+        if (error) {
+            *error = QStringLiteral("Choose an averaging mode or enable PPK data collection.");
+        }
         return false;
     }
 
@@ -85,7 +91,9 @@ bool PointCollectionJob::start(QString* error) {
     if (m_options.averaging == AveragingMode::Device) {
         if (!m_serial || !m_serial->isRunning() ||
             (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary)) {
-            if (error) *error = QStringLiteral("On-board GPS averaging requires a connected u-blox or NovAtel receiver.");
+            if (error) {
+                *error = QStringLiteral("On-board GPS averaging requires a connected u-blox or NovAtel receiver.");
+            }
             return false;
         }
         m_deviceProtocol = proto;
@@ -94,14 +102,18 @@ bool PointCollectionJob::start(QString* error) {
     if (m_options.collectPpk) {
         if (!m_serial || !m_serial->isRunning() ||
             (proto != GnssProtocol::Ubx && proto != GnssProtocol::NovatelBinary && proto != GnssProtocol::Sbf)) {
-            if (error) *error = QStringLiteral("PPK data collection requires a connected u-blox, NovAtel, or Septentrio receiver.");
+            if (error) {
+                *error = QStringLiteral("PPK data collection requires a connected u-blox, NovAtel, or Septentrio receiver.");
+            }
             return false;
         }
         m_ppkProtocol = proto;
         m_ppkPath = makePpkFilePath(m_options.project, m_options.pointName, proto);
         m_ppkFile.setFileName(m_ppkPath);
         if (!m_ppkFile.open(QIODevice::WriteOnly)) {
-            if (error) *error = QStringLiteral("Could not create PPK file: %1").arg(m_ppkPath);
+            if (error) {
+                *error = QStringLiteral("Could not create PPK file: %1").arg(m_ppkPath);
+            }
             return false;
         }
     }
@@ -156,7 +168,9 @@ bool PointCollectionJob::start(QString* error) {
 
 //================================================================================
 void PointCollectionJob::onSeptentrioPortDetected(const QString& port) {
-    if (!m_active || !m_waitingSeptentrioPort) return;
+    if (!m_active || !m_waitingSeptentrioPort) {
+        return;
+    }
     startSeptentrioPpk(port);
 }
 
@@ -164,12 +178,42 @@ void PointCollectionJob::onSeptentrioPortDetected(const QString& port) {
 void PointCollectionJob::startSeptentrioPpk(const QString& port) {
     m_waitingSeptentrioPort = false;
     m_septentrioPort = port;
-    sendSerialCommands(GnssCmd::ppkStartCommands(GnssProtocol::Sbf, port.toStdString()));
+    // The receiver drops commands that arrive while it is still handling the previous one.
+    constexpr int kCommandGapMs = 250;
+    int delayMs = 0;
+    for (const auto& cmd : GnssCmd::ppkStartCommands(GnssProtocol::Sbf, port.toStdString())) {
+        QTimer::singleShot(delayMs, this, [this, cmd]() {
+            if (m_active) {
+                sendSerialCommands({cmd});
+            }
+        });
+        delayMs += kCommandGapMs;
+    }
+}
+
+//================================================================================
+// A low spread alone does not mean a good position: GNSS errors drift slowly, so a short run can
+// look steady while being metres off. Stop early only if the receiver's own accuracy agrees.
+bool PointCollectionJob::localAveragingDone(double elapsedSeconds) const {
+    if (elapsedSeconds >= m_options.durationSeconds) {
+        return true;
+    }
+    if (!m_latestGps.hAccM || *m_latestGps.hAccM > m_options.minDeviationMeters) {
+        return false;
+    }
+    return m_localAverager.isComplete(elapsedSeconds);
+}
+
+//================================================================================
+QString PointCollectionJob::localStopReason(double elapsedSeconds) const {
+    return elapsedSeconds >= m_options.durationSeconds ? StopReason::kMaxTime : StopReason::kEarly;
 }
 
 //================================================================================
 void PointCollectionJob::onPositionUpdate(double lat, double lon, double altMsl, const GpsSnapshot& latestGps) {
-    if (!m_active) return;
+    if (!m_active) {
+        return;
+    }
     m_latestGps = latestGps;
 
     if (m_options.averaging == AveragingMode::Local) {
@@ -179,39 +223,53 @@ void PointCollectionJob::onPositionUpdate(double lat, double lon, double altMsl,
         }
         const double elapsedSec = m_elapsed.elapsed() / 1000.0;
         m_localAverager.addFix(lat, lon, altMsl, elapsedSec);
-        if (m_localAverager.isComplete(elapsedSec)) {
-            finalizeAndEmit();
+        if (localAveragingDone(elapsedSec)) {
+            finalizeAndEmit(localStopReason(elapsedSec));
         }
     }
 }
 
 //================================================================================
 void PointCollectionJob::onDeviceAveragingStatus(const GnssAveragingStatus& status) {
-    if (!m_active || m_options.averaging != AveragingMode::Device) return;
-    if (status.protocol != m_deviceProtocol) return;
+    if (!m_active || m_options.averaging != AveragingMode::Device) {
+        return;
+    }
+    if (status.protocol != m_deviceProtocol) {
+        return;
+    }
 
     m_lastDeviceStatus = status;
     m_hasDeviceStatus = true;
 
     if (status.complete && status.hasPosition) {
-        finalizeAndEmit();
+        finalizeAndEmit(StopReason::kReceiver);
     }
 }
 
 //================================================================================
 void PointCollectionJob::onRawFrame(GnssProtocol protocol, const QByteArray& frame) {
-    if (!m_active || !m_options.collectPpk || !m_ppkFile.isOpen()) return;
-    if (protocol != m_ppkProtocol) return;
+    if (!m_active || !m_options.collectPpk || !m_ppkFile.isOpen()) {
+        return;
+    }
+    if (protocol != m_ppkProtocol) {
+        return;
+    }
 
     const qint64 written = m_ppkFile.write(frame);
     if (written > 0) {
         m_ppkBytes += written;
     }
+    if (GnssCmd::isRawObservation(protocol, reinterpret_cast<const std::uint8_t*>(frame.constData()),
+                                  static_cast<std::size_t>(frame.size()))) {
+        ++m_ppkEpochs;
+    }
 }
 
 //================================================================================
 void PointCollectionJob::onSpoofingDetected(const QString& reason) {
-    if (!m_active) return;
+    if (!m_active) {
+        return;
+    }
     if (m_options.averaging == AveragingMode::None) {
         // Only abort averaging jobs when spoofing is detected.
         return;
@@ -232,13 +290,17 @@ void PointCollectionJob::onSpoofingDetected(const QString& reason) {
 
 //================================================================================
 void PointCollectionJob::finishNow() {
-    if (!m_active) return;
-    finalizeAndEmit();
+    if (!m_active) {
+        return;
+    }
+    finalizeAndEmit(StopReason::kManual);
 }
 
 //================================================================================
 void PointCollectionJob::cancel() {
-    if (!m_active) return;
+    if (!m_active) {
+        return;
+    }
     m_active = false;
     m_tickTimer->stop();
     stopHardwareModes();
@@ -255,7 +317,9 @@ void PointCollectionJob::cancel() {
 
 //================================================================================
 void PointCollectionJob::onTick() {
-    if (!m_active) return;
+    if (!m_active) {
+        return;
+    }
     const double elapsedSec = m_elapsed.elapsed() / 1000.0;
 
     CollectionProgress p;
@@ -298,8 +362,18 @@ void PointCollectionJob::onTick() {
         }
     }
 
+    if (m_options.averaging != AveragingMode::None && m_latestGps.hAccM) {
+        parts << QStringLiteral("HAcc %1 m%2")
+                         .arg(*m_latestGps.hAccM, 0, 'f', 2)
+                         .arg(isPoorAccuracy(m_latestGps.hAccM) ? QStringLiteral(" ⚠ poor") : QString());
+    }
+
     if (m_options.collectPpk) {
-        parts << QStringLiteral("PPK %1").arg(formatBytes(m_ppkBytes));
+        // Allows for the start commands and the receiver's first epochs.
+        constexpr double kRawDataGraceSeconds = 10.0;
+        const bool missing = m_ppkEpochs == 0 && elapsedSec >= kRawDataGraceSeconds;
+        parts << QStringLiteral("PPK %1%2").arg(
+                formatBytes(m_ppkBytes), missing ? QStringLiteral(" ⚠ no raw data") : QString());
     }
 
     parts << QStringLiteral("%1/%2 s").arg(p.elapsedSeconds).arg(p.targetSeconds);
@@ -308,15 +382,17 @@ void PointCollectionJob::onTick() {
 
     // Auto-stop when PPK-only duration finishes, or local averaging reaches maxDurationSeconds.
     if (m_options.averaging == AveragingMode::None && elapsedSec >= m_options.durationSeconds) {
-        finalizeAndEmit();
-    } else if (m_options.averaging == AveragingMode::Local && m_localAverager.isComplete(elapsedSec)) {
-        finalizeAndEmit();
+        finalizeAndEmit(StopReason::kMaxTime);
+    } else if (m_options.averaging == AveragingMode::Local && localAveragingDone(elapsedSec)) {
+        finalizeAndEmit(localStopReason(elapsedSec));
     }
 }
 
 //================================================================================
 void PointCollectionJob::sendSerialCommands(const std::vector<std::vector<std::uint8_t>>& commands) {
-    if (!m_serial || !m_serial->isRunning()) return;
+    if (!m_serial || !m_serial->isRunning()) {
+        return;
+    }
     for (const auto& cmd : commands) {
         m_serial->write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())));
     }
@@ -342,7 +418,7 @@ void PointCollectionJob::stopHardwareModes() {
 }
 
 //================================================================================
-void PointCollectionJob::finalizeAndEmit() {
+void PointCollectionJob::finalizeAndEmit(const QString& stopReason) {
     m_active = false;
     m_tickTimer->stop();
     stopHardwareModes();
@@ -379,8 +455,12 @@ void PointCollectionJob::finalizeAndEmit() {
             if (std::isfinite(m_lastDeviceStatus.alt)) {
                 finalGps.altMsl = m_lastDeviceStatus.alt;
             }
-            if (m_lastDeviceStatus.hStdM >= 0.0) avgHStdM = m_lastDeviceStatus.hStdM;
-            if (m_lastDeviceStatus.vStdM >= 0.0) avgVStdM = m_lastDeviceStatus.vStdM;
+            if (m_lastDeviceStatus.hStdM >= 0.0) {
+                avgHStdM = m_lastDeviceStatus.hStdM;
+            }
+            if (m_lastDeviceStatus.vStdM >= 0.0) {
+                avgVStdM = m_lastDeviceStatus.vStdM;
+            }
         }
     }
 
@@ -390,6 +470,21 @@ void PointCollectionJob::finalizeAndEmit() {
     record.avgHStdM = avgHStdM;
     record.avgVStdM = avgVStdM;
     record.ppkFile = m_ppkPath;
+    record.collectMaxS = m_options.durationSeconds;
+    record.collectElapsedS = static_cast<int>(m_elapsed.elapsed() / 1000);
+    record.stopReason = stopReason;
+    if (m_options.averaging != AveragingMode::None) {
+        record.collectStopBelowM = m_options.minDeviationMeters;
+    }
+    if (m_options.averaging == AveragingMode::Local) {
+        record.collectWindowS = m_options.stabilityWindowSeconds;
+        record.collectSamples = m_localAverager.sampleCount();
+    } else if (m_options.averaging == AveragingMode::Device && m_hasDeviceStatus) {
+        record.collectSamples = m_lastDeviceStatus.observations;
+    }
+    if (m_options.collectPpk) {
+        record.ppkEpochs = m_ppkEpochs;
+    }
 
     emit completed(record, m_ppkProtocol);
 }

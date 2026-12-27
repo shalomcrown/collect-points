@@ -107,6 +107,13 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     written.pdop = 1.9;
     written.avgHStdM = 0.042;
     written.avgVStdM = 0.089;
+    written.collectMaxS = 120;
+    written.collectStopBelowM = 0.05;
+    written.collectWindowS = 60;
+    written.collectElapsedS = 58;
+    written.collectSamples = 59;
+    written.stopReason = StopReason::kManual;
+    written.ppkEpochs = 0;
     ASSERT_TRUE(db.insert(written).has_value());
 
     PointRecord unknown = sampleRecord(QStringLiteral("PT-NONE"), QStringLiteral("2026-12-18T08:00:00Z"));
@@ -131,6 +138,13 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     EXPECT_DOUBLE_EQ(*back.avgHStdM, 0.042);
     ASSERT_TRUE(back.avgVStdM.has_value());
     EXPECT_DOUBLE_EQ(*back.avgVStdM, 0.089);
+    EXPECT_EQ(back.collectMaxS, 120);
+    EXPECT_EQ(back.collectStopBelowM, 0.05);
+    EXPECT_EQ(back.collectWindowS, 60);
+    EXPECT_EQ(back.collectElapsedS, 58);
+    EXPECT_EQ(back.collectSamples, 59);
+    EXPECT_EQ(back.stopReason, StopReason::kManual);
+    EXPECT_EQ(back.ppkEpochs, 0);
 
     const PointRecord& none = records[1];
     EXPECT_FALSE(none.alt.has_value());
@@ -140,6 +154,9 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     EXPECT_FALSE(none.hdop.has_value());
     EXPECT_FALSE(none.avgHStdM.has_value());
     EXPECT_FALSE(none.avgVStdM.has_value());
+    EXPECT_FALSE(none.collectMaxS.has_value());
+    EXPECT_TRUE(none.stopReason.isEmpty());
+    EXPECT_FALSE(none.ppkEpochs.has_value());
     EXPECT_EQ(none.method, PointMethod::MapCoordinates);
 }
 
@@ -282,6 +299,8 @@ TEST(PointDatabaseTest, MigratesV1DatabaseToAddProjectColumn) {
     EXPECT_TRUE(rows[0].project.isEmpty());
     EXPECT_FALSE(rows[0].avgHStdM.has_value());
     EXPECT_FALSE(rows[0].avgVStdM.has_value());
+    EXPECT_FALSE(rows[0].collectMaxS.has_value());
+    EXPECT_FALSE(rows[0].ppkEpochs.has_value());
     ASSERT_TRUE(rows[0].alt.has_value());
     EXPECT_DOUBLE_EQ(*rows[0].alt, 42.5);
 }
@@ -301,11 +320,16 @@ TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
     record.project = QStringLiteral("Site A");
     record.alt = 45.25;
     record.hAccM = 1.5;
+    record.collectElapsedS = 58;
+    record.stopReason = StopReason::kManual;
 
     const QStringList lines = csvLines(PointDatabase::toCsv({record}));
     ASSERT_EQ(lines.size(), 2);
     const QStringList cells = lines[1].split(QLatin1Char(','));
-    ASSERT_EQ(cells.size(), 31);
+    ASSERT_EQ(cells.size(), 38);
+    EXPECT_EQ(lines[0].split(QLatin1Char(',')).size(), 38);
+    EXPECT_EQ(cells[34], QStringLiteral("58"));      // collect_elapsed_s
+    EXPECT_EQ(cells[36], QStringLiteral("manual"));  // stop_reason
     EXPECT_EQ(cells[0], QStringLiteral("7"));
     EXPECT_EQ(cells[1], QStringLiteral("Site A"));
     EXPECT_EQ(cells[2], QStringLiteral("PT-001"));

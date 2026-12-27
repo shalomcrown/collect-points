@@ -73,12 +73,12 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
                            ? tr("Saved Points")
                            : tr("Saved Points — %1").arg(m_projectFilter));
 
-    m_table = new QTableWidget(0, 16, this);
+    m_table = new QTableWidget(0, 18, this);
     m_table->setHorizontalHeaderLabels({
             tr("Name"), tr("Project"), tr("Date/time (UTC)"), tr("Lat"), tr("Lon"), tr("Alt (m)"),
             tr("Method"), tr("Avg H SD (m)"), tr("Avg V SD (m)"),
             tr("H acc (m)"), tr("V acc (m)"), tr("GPS type"), tr("Sats used/view"),
-            tr("HDOP"), tr("PDOP"), tr("PPK")});
+            tr("HDOP"), tr("PDOP"), tr("PPK"), tr("Duration (s)"), tr("Stopped")});
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -177,10 +177,15 @@ void SavedPointsDialog::reload() {
             optionalText(r.hdop, 2),
             optionalText(r.pdop, 2),
             ppkName,
+            r.collectElapsedS ? QStringLiteral("%1/%2").arg(*r.collectElapsedS).arg(r.collectMaxS.value_or(0))
+                              : QString(),
+            stopReasonDisplayName(r.stopReason),
         };
         for (int col = 0; col < cells.size(); ++col) {
             auto* item = new QTableWidgetItem(cells[col]);
-            if (col == 0) item->setData(kIdRole, QVariant::fromValue(r.id));
+            if (col == 0) {
+                item->setData(kIdRole, QVariant::fromValue(r.id));
+            }
             m_table->setItem(row, col, item);
         }
     }
@@ -193,9 +198,13 @@ void SavedPointsDialog::reload() {
 //================================================================================
 void SavedPointsDialog::openPpkForSelected() {
     const auto rows = m_table->selectionModel()->selectedRows();
-    if (rows.size() != 1) return;
+    if (rows.size() != 1) {
+        return;
+    }
     const int r = rows.first().row();
-    if (r < 0 || r >= m_records.size()) return;
+    if (r < 0 || r >= m_records.size()) {
+        return;
+    }
 
     PpkFinishDialog dialog(m_records[r], GnssProtocol::None, this);
     dialog.exec();
@@ -204,11 +213,15 @@ void SavedPointsDialog::openPpkForSelected() {
 //================================================================================
 void SavedPointsDialog::deleteSelected() {
     const QModelIndexList rows = m_table->selectionModel()->selectedRows();
-    if (rows.isEmpty()) return;
+    if (rows.isEmpty()) {
+        return;
+    }
 
     const auto answer = QMessageBox::question(
             this, tr("Delete points"), tr("Delete %1 selected point(s)?").arg(rows.size()));
-    if (answer != QMessageBox::Yes) return;
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
 
     for (const QModelIndex& index : rows) {
         const qint64 id = m_table->item(index.row(), 0)->data(kIdRole).toLongLong();
@@ -239,7 +252,9 @@ void SavedPointsDialog::exportCsv() {
     const QString defaultName = QDir::homePath() + QStringLiteral("/points.csv");
     const QString path = QFileDialog::getSaveFileName(
             this, tr("Export points"), defaultName, tr("CSV files (*.csv)"));
-    if (path.isEmpty()) return;
+    if (path.isEmpty()) {
+        return;
+    }
 
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {

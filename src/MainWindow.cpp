@@ -77,10 +77,14 @@ MainWindow::MainWindow(QWidget* parent)
     m_collectionFinishBtn = new QPushButton(QStringLiteral("Finish & Save"), m_collectionBanner);
     m_collectionCancelBtn = new QPushButton(QStringLiteral("Cancel"), m_collectionBanner);
     connect(m_collectionFinishBtn, &QPushButton::clicked, this, [this]() {
-        if (m_collectionJob) m_collectionJob->finishNow();
+        if (m_collectionJob) {
+            m_collectionJob->finishNow();
+        }
     });
     connect(m_collectionCancelBtn, &QPushButton::clicked, this, [this]() {
-        if (m_collectionJob) m_collectionJob->cancel();
+        if (m_collectionJob) {
+            m_collectionJob->cancel();
+        }
     });
     auto* bannerLayout = new QHBoxLayout(m_collectionBanner);
     bannerLayout->setContentsMargins(6, 4, 6, 4);
@@ -115,13 +119,48 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_serialGps, &SerialGpsReader::positionUpdated, this, &MainWindow::onGpsPosition);
     connect(&m_serialGps, &SerialGpsReader::hudInfoChanged, this, &MainWindow::onGpsHudChanged);
     connect(&m_serialGps, &SerialGpsReader::averagingStatusUpdated, this, [this](const GnssAveragingStatus& s) {
-        if (m_collectionJob) m_collectionJob->onDeviceAveragingStatus(s);
+        if (m_collectionJob) {
+            m_collectionJob->onDeviceAveragingStatus(s);
+        }
     });
     connect(&m_serialGps, &SerialGpsReader::rawFrameReceived, this, [this](GnssProtocol p, const QByteArray& f) {
-        if (m_collectionJob) m_collectionJob->onRawFrame(p, f);
+        if (m_collectionJob) {
+            m_collectionJob->onRawFrame(p, f);
+        }
     });
     connect(&m_serialGps, &SerialGpsReader::septentrioPortDetected, this, [this](const QString& port) {
-        if (m_collectionJob) m_collectionJob->onSeptentrioPortDetected(port);
+        if (m_collectionJob) {
+            m_collectionJob->onSeptentrioPortDetected(port);
+        }
+    });
+    connect(&m_serialGps, &SerialGpsReader::fixedModeDetected, this, [this](GnssProtocol proto) {
+        QString name = QStringLiteral("GNSS");
+        if (proto == GnssProtocol::Sbf) {
+            name = QStringLiteral("Septentrio");
+        }
+        else if (proto == GnssProtocol::NovatelBinary) {
+            name = QStringLiteral("NovAtel");
+        }
+        else if (proto == GnssProtocol::Ubx) {
+            name = QStringLiteral("u-blox");
+        }
+
+        const auto reply = QMessageBox::question(
+                this,
+                QStringLiteral("Receiver in Fixed Mode"),
+                QStringLiteral("The connected %1 receiver is in Fixed (base station) mode.\n\n"
+                               "Switch it to Rover mode so you can make measurements?")
+                        .arg(name),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No);
+        if (reply == QMessageBox::Yes) {
+            if (!m_serialGps.switchToRoverMode()) {
+                QMessageBox::warning(
+                        this,
+                        QStringLiteral("Receiver Mode"),
+                        QStringLiteral("Could not send the Rover mode command to the receiver."));
+            }
+        }
     });
     connect(m_map, &MapWidget::mapPointRequested, this, &MainWindow::openMapPointDialog);
     connect(&m_serialGps, &SerialGpsReader::statusChanged, this, [this](const QString& status) {
@@ -386,7 +425,7 @@ void MainWindow::applyGpsConfig(const GpsConfig& config) {
     m_lastGpsPosition = GeoCoord{};
     onGpsHudChanged(GpsHudInfo{});
 
-    if (config.source == GpsConfig::Source::ExternalSerial) {
+    if (config.isExternal()) {
         const GeoCoord seedPos = m_lastGpsPosition.valid ? m_lastGpsPosition : m_map->center();
         m_serialGps.setApproximatePosition(seedPos.lat, seedPos.lon, std::isfinite(seedPos.alt) ? seedPos.alt : 0.0);
         if (!m_serialGps.start(config)) {
@@ -417,13 +456,25 @@ GpsSnapshot MainWindow::currentGpsSnapshot() const {
             snap.altMsl = m_lastGpsPosition.alt;
         }
     }
-    if (m_gpsHud.horizontalAccuracyM >= 0.0) snap.hAccM = m_gpsHud.horizontalAccuracyM;
-    if (m_gpsHud.verticalAccuracyM >= 0.0) snap.vAccM = m_gpsHud.verticalAccuracyM;
+    if (m_gpsHud.horizontalAccuracyM >= 0.0) {
+        snap.hAccM = m_gpsHud.horizontalAccuracyM;
+    }
+    if (m_gpsHud.verticalAccuracyM >= 0.0) {
+        snap.vAccM = m_gpsHud.verticalAccuracyM;
+    }
     snap.gpsType = m_gpsHud.deviceLabel;
-    if (m_gpsHud.satellitesUsed >= 0) snap.satsUsed = m_gpsHud.satellitesUsed;
-    if (m_gpsHud.satellitesInView >= 0) snap.satsInView = m_gpsHud.satellitesInView;
-    if (m_gpsHud.hdop >= 0.0) snap.hdop = m_gpsHud.hdop;
-    if (m_gpsHud.pdop >= 0.0) snap.pdop = m_gpsHud.pdop;
+    if (m_gpsHud.satellitesUsed >= 0) {
+        snap.satsUsed = m_gpsHud.satellitesUsed;
+    }
+    if (m_gpsHud.satellitesInView >= 0) {
+        snap.satsInView = m_gpsHud.satellitesInView;
+    }
+    if (m_gpsHud.hdop >= 0.0) {
+        snap.hdop = m_gpsHud.hdop;
+    }
+    if (m_gpsHud.pdop >= 0.0) {
+        snap.pdop = m_gpsHud.pdop;
+    }
     return snap;
 }
 
@@ -452,7 +503,7 @@ void MainWindow::openMapPointDialog(double lat, double lon) {
     context.mapLat = lat;
     context.mapLon = lon;
     context.gps = currentGpsSnapshot();
-    context.externalProtocol = (m_gpsConfig.source == GpsConfig::Source::ExternalSerial && m_serialGps.isRunning())
+    context.externalProtocol = (m_gpsConfig.isExternal() && m_serialGps.isRunning())
             ? m_serialGps.primaryProtocol()
             : GnssProtocol::None;
     context.project = m_activeProject;
@@ -647,7 +698,7 @@ void MainWindow::onGpsPosition(double lat, double lon, double altitudeMsl, doubl
 
 //================================================================================
 void MainWindow::centerOnGps() {
-    const GeoCoord pos = m_gpsConfig.source == GpsConfig::Source::ExternalSerial ? m_lastGpsPosition
+    const GeoCoord pos = m_gpsConfig.isExternal() ? m_lastGpsPosition
                                                                                  : m_gps.lastPosition();
     if (pos.valid) {
         m_map->setCenter(pos.lat, pos.lon);
