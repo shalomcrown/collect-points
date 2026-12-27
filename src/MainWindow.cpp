@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "AccountDialog.h"
 #include "GeoCoord.h"
 #include "GpsConfigDialog.h"
 #include "MapPointDialog.h"
@@ -182,7 +183,8 @@ MainWindow::MainWindow(QWidget* parent)
             QMessageBox::critical(this, QStringLiteral("Saved Points"),
                                   QStringLiteral("Could not open the points database:\n%1").arg(dbError));
         }
-        refreshSavedPointMarkers();
+        connect(&m_sync, &PointSync::pointsChanged, this, &MainWindow::updateSavedPointMarkers);
+        m_sync.start();
 
         QSettings settings;
         setActiveProject(settings.value(QStringLiteral("ui/activeProject")).toString());
@@ -224,6 +226,7 @@ void MainWindow::setupMenus() {
     m_androidMenu->addAction(QStringLiteral("Saved Points..."), this, &MainWindow::openSavedPoints);
     m_androidMenu->addAction(QStringLiteral("Process PPK..."), this, &MainWindow::openPpkProcessDialog);
     m_androidMenu->addAction(QStringLiteral("Open Project..."), this, &MainWindow::openProjectDialog);
+    m_androidMenu->addAction(QStringLiteral("Account && Sync..."), this, &MainWindow::openAccountDialog);
     m_androidMenu->addSeparator();
     m_androidMenu->addAction(QStringLiteral("About"), this, &MainWindow::showAboutDialog);
 #else
@@ -243,6 +246,7 @@ void MainWindow::setupMenus() {
     mapMenu->addAction(QStringLiteral("&Saved Points..."), this, &MainWindow::openSavedPoints);
     mapMenu->addAction(QStringLiteral("Process &PPK..."), this, &MainWindow::openPpkProcessDialog);
     mapMenu->addAction(QStringLiteral("Open &Project..."), this, &MainWindow::openProjectDialog);
+    mapMenu->addAction(QStringLiteral("Acco&unt && Sync..."), this, &MainWindow::openAccountDialog);
 
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
     helpMenu->addAction(QStringLiteral("&About"), this, &MainWindow::showAboutDialog);
@@ -655,6 +659,13 @@ void MainWindow::openProjectDialog() {
     } else if (dialog.activeProjectDeleted()) {
         setActiveProject(QString());
     }
+    m_sync.schedule();  // a project may have been deleted even if the dialog was cancelled
+}
+
+//================================================================================
+void MainWindow::openAccountDialog() {
+    AccountDialog dialog(m_auth, m_sync, this);
+    dialog.exec();
 }
 
 //================================================================================
@@ -671,6 +682,12 @@ void MainWindow::setActiveProject(const QString& project) {
 
 //================================================================================
 void MainWindow::refreshSavedPointMarkers() {
+    updateSavedPointMarkers();
+    m_sync.schedule();
+}
+
+//================================================================================
+void MainWindow::updateSavedPointMarkers() {
     QVector<SavedPointMarker> markers;
     if (m_points.isOpen()) {
         const QList<PointRecord> records = m_points.list(m_activeProject);

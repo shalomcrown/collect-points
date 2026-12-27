@@ -21,8 +21,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# TODO: Set default Firebase App ID once registered in Firebase console.
-APP_ID="${FIREBASE_APP_ID:-}"
+# Android app registered in project point-collector-9baa2 (see firebase/google-services.json).
+APP_ID="${FIREBASE_APP_ID:-1:950662488065:android:3905fa8631652f046c2000}"
 # Not named GROUPS: bash uses that for the user's numeric group ids, so a
 # plain ./upload-firebase.sh was sending --groups 1000 and Firebase returned 404.
 GROUP_ALIASES="${FIREBASE_GROUPS:-}"

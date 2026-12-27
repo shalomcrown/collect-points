@@ -1,12 +1,14 @@
 #pragma once
 
 #include "AgpsUploader.h"
+#include "FirebaseAuth.h"
 #include "GeoCoord.h"
 #include "GpsConfig.h"
 #include "LocalGpsService.h"
 #include "MapPoint.h"
 #include "PointCollectionJob.h"
 #include "PointDatabase.h"
+#include "PointSync.h"
 #include "SerialGpsReader.h"
 #include "TileSource.h"
 
@@ -61,7 +63,9 @@ private:
     void openPpkProcessDialog();
     void openProjectDialog();
     void setActiveProject(const QString& project);
-    void refreshSavedPointMarkers();
+    void openAccountDialog();
+    void refreshSavedPointMarkers();  // after local changes; also schedules a sync
+    void updateSavedPointMarkers();
     GpsSnapshot currentGpsSnapshot() const;
 
     MapWidget* m_map = nullptr;
@@ -73,6 +77,8 @@ private:
     GpsHudInfo m_gpsHud;
     QString m_lastGpsStatus;
     PointDatabase m_points;
+    FirebaseAuth m_auth{FirebaseConfig::fromBuild(), FirebaseAuth::defaultSessionPath()};
+    PointSync m_sync{m_points, m_auth};
     QString m_activeProject;
     QVector<TileSource> m_tileSources;
     QString m_activeSourceId;

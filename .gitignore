@@ -6,6 +6,8 @@
 /.idea/
 /aqtinstall.log
 /firebase-debug.log
+/firestore-debug.log
+/firebase/google-services.json
 /.firebase/
 /CMakeUserPresets.json
 CMakeLists.txt.user*

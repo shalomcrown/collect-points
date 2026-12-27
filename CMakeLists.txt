@@ -86,6 +86,21 @@ add_custom_target(point_collector_version
         VERBATIM
 )
 
+# Firebase settings. Without the file the app builds with sign-in and sync turned off.
+# Fetch it with: npx -y firebase-tools@latest apps:sdkconfig ANDROID <app-id> --out firebase/google-services.json
+set(POINT_COLLECTOR_FIREBASE_FILE "${CMAKE_SOURCE_DIR}/firebase/google-services.json")
+set(POINT_COLLECTOR_FIREBASE_API_KEY "")
+set(POINT_COLLECTOR_FIREBASE_PROJECT_ID "")
+if(EXISTS "${POINT_COLLECTOR_FIREBASE_FILE}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${POINT_COLLECTOR_FIREBASE_FILE}")
+    file(READ "${POINT_COLLECTOR_FIREBASE_FILE}" firebase_json)
+    string(JSON POINT_COLLECTOR_FIREBASE_PROJECT_ID GET "${firebase_json}" project_info project_id)
+    string(JSON POINT_COLLECTOR_FIREBASE_API_KEY GET "${firebase_json}" client 0 api_key 0 current_key)
+else()
+    message(STATUS "firebase/google-services.json not found: sign-in and sync are turned off")
+endif()
+configure_file(src/firebase_build_config.h.in "${POINT_COLLECTOR_GENERATED_DIR}/firebase_build_config.h" @ONLY)
+
 set(POINT_COLLECTOR_SOURCES
         src/GeoCoord.cpp
         src/TileSource.cpp
@@ -102,6 +117,9 @@ set(POINT_COLLECTOR_SOURCES
         src/MapPoint.cpp
         src/LocalPointAverager.cpp
         src/PointDatabase.cpp
+        src/FirebaseAuth.cpp
+        src/PointSync.cpp
+        src/AccountDialog.cpp
         src/RinexConverter.cpp
         src/hatanaka/crinex_decode.c
         src/HatanakaDecoder.cpp
@@ -224,6 +242,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/point_database_test.cpp
             tests/averaging_ppk_test.cpp
             tests/ppk_processor_test.cpp
+            tests/firebase_test.cpp
             ${POINT_COLLECTOR_SOURCES}
     )
     target_include_directories(point_collector_tests PRIVATE src "${POINT_COLLECTOR_GENERATED_DIR}")

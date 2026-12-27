@@ -1,0 +1,80 @@
+rules_version = '2';
+
+// Data model
+//   users/{uid}/points/{pointId}   One saved point. Written only by PointSync (src/PointSync.cpp).
+//     deleted: bool, updatedAt: server time of the last write, plus the point's own fields.
+//     A deleted point is replaced by a marker holding only deleted and updatedAt, so that other
+//     devices learn about the deletion. Markers are never removed or turned back into points.
+//
+// Each user can reach only their own points. Everything else is closed.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // Absent fields pass, because the default has the right type.
+    function isNumber(d, field) {
+      return d.get(field, 0.0) is number;
+    }
+
+    function isCount(d, field) {
+      return d.get(field, 0) is int && d.get(field, 0) >= 0;
+    }
+
+    function isText(d, field, maxLength) {
+      return d.get(field, '') is string && d.get(field, '').size() <= maxLength;
+    }
+
+    function isValidDeletion(d) {
+      return d.keys().hasOnly(['deleted', 'updatedAt']) && d.deleted == true;
+    }
+
+    function isValidPoint(d) {
+      return d.keys().hasAll(['deleted', 'updatedAt', 'name', 'timestampUtc', 'method', 'lat', 'lon'])
+          && d.keys().hasOnly([
+               'deleted', 'updatedAt', 'name', 'timestampUtc', 'method', 'lat', 'lon', 'project',
+               'alt', 'gpsLat', 'gpsLon', 'gpsAlt', 'distanceM', 'hAccM', 'vAccM', 'hdop', 'pdop',
+               'avgHStdM', 'avgVStdM', 'ppkLat', 'ppkLon', 'ppkAlt', 'ppkHStdM', 'ppkVStdM',
+               'ppkArRatio', 'ppkBaselineKm', 'collectStopBelowM',
+               'satsUsed', 'satsInView', 'collectMaxS', 'collectWindowS', 'collectElapsedS',
+               'collectSamples', 'ppkEpochs',
+               'gpsType', 'ppkQuality', 'ppkBaseName', 'stopReason'])
+          && d.deleted == false
+          && d.lat is number && d.lat >= -90 && d.lat <= 90
+          && d.lon is number && d.lon >= -180 && d.lon <= 180
+          && d.method in ['map', 'gps', 'local_avg', 'gps_avg', 'ppk']
+          && isText(d, 'name', 1000) && isText(d, 'project', 1000) && isText(d, 'timestampUtc', 40)
+          && isText(d, 'gpsType', 200) && isText(d, 'ppkQuality', 40)
+          && isText(d, 'ppkBaseName', 1000) && isText(d, 'stopReason', 40)
+          && isNumber(d, 'alt') && isNumber(d, 'gpsLat') && isNumber(d, 'gpsLon')
+          && isNumber(d, 'gpsAlt') && isNumber(d, 'distanceM') && isNumber(d, 'hAccM')
+          && isNumber(d, 'vAccM') && isNumber(d, 'hdop') && isNumber(d, 'pdop')
+          && isNumber(d, 'avgHStdM') && isNumber(d, 'avgVStdM') && isNumber(d, 'ppkLat')
+          && isNumber(d, 'ppkLon') && isNumber(d, 'ppkAlt') && isNumber(d, 'ppkHStdM')
+          && isNumber(d, 'ppkVStdM') && isNumber(d, 'ppkArRatio') && isNumber(d, 'ppkBaselineKm')
+          && isNumber(d, 'collectStopBelowM')
+          && isCount(d, 'satsUsed') && isCount(d, 'satsInView') && isCount(d, 'collectMaxS')
+          && isCount(d, 'collectWindowS') && isCount(d, 'collectElapsedS')
+          && isCount(d, 'collectSamples') && isCount(d, 'ppkEpochs');
+    }
+
+    match /users/{uid}/points/{pointId} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+          && pointId.matches('[0-9a-f]{32}')
+          && request.resource.data.updatedAt == request.time
+          && (isValidDeletion(request.resource.data) || isValidPoint(request.resource.data));
+
+      // A deleted point stays deleted.
+      allow update: if isOwner(uid)
+          && request.resource.data.updatedAt == request.time
+          && (isValidDeletion(request.resource.data)
+              || (resource.data.deleted == false && isValidPoint(request.resource.data)));
+
+      allow delete: if false;
+    }
+  }
+}

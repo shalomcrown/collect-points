@@ -54,6 +54,22 @@ Each GPS-based point stores the telemetry available when it was saved: horizonta
 
 Points are kept in a local SQLite database (`points.db` in the app data folder). Saved points appear on the map with their names. **Saved Points…** (in the Map menu, or the menu on Android) lists them newest first. Select points to delete them, or choose **Export CSV…**. On desktop, export opens a save dialog. On Android, export opens the system share sheet.
 
+### Account and sync
+
+Signing in is optional. Open **Map → Account & Sync…** (desktop) or **Account & Sync…** from the menu on Android to create an account with an email and password, sign in, reset a password, or sync by hand.
+
+While you are signed in, points sync between your devices through Cloud Firestore: at startup, shortly after a change, and every 5 minutes. Points are always saved on the device first, so collecting works offline and changes are sent later. If the same point was changed on two devices, the last one to sync wins, and a deletion always wins. Raw PPK files are not uploaded.
+
+Points already on the device join the first account that syncs there. Signing out keeps them on the device.
+
+Builds take the Firebase project settings from `firebase/google-services.json` (gitignored; without it the app builds with sign-in and sync turned off). Fetch it with:
+
+```bash
+npx -y firebase-tools@latest apps:sdkconfig ANDROID 1:950662488065:android:3905fa8631652f046c2000 --project point-collector-9baa2 --out firebase/google-services.json
+```
+
+The backend is configured by `firebase.json` and `firestore.rules`: Email/Password sign-in is deployed with `npx -y firebase-tools@latest deploy --only auth`, and the Firestore database (me-west1) with its rules and indexes with `npx -y firebase-tools@latest deploy --only firestore`.
+
 ### Projects
 
 Open **Map → Open Project…** (desktop) or **Open Project…** from the menu on Android to create a project, switch the active project, or delete a project along with its points.
@@ -137,6 +153,13 @@ The Android build bundles OpenSSL 3 so HTTPS tile servers work. It is built once
 ./scripts/run-tests.sh
 ```
 
+To test sign-in, sync and the Firestore security rules against local Firebase emulators (Java 25 and Node needed, no Firebase account):
+
+```bash
+./scripts/run-tests.sh
+./scripts/test-firebase.sh
+```
+
 The unit tests cover geographic math, zoom behaviour, tile sources, overlay icons, the GNSS protocol parsers, GPS configuration, map point rules, the points database and CSV export, PPK post-processing, CORS downloads and station catalogs, and Hatanaka decoding.
 
 The serial-port test runs against a real receiver only when you point it at one:
@@ -157,6 +180,7 @@ POINT_COLLECTOR_GPS_DEVICE=/dev/ttyUSB0 POINT_COLLECTOR_GPS_BAUD=4800 \
   - `SerialGpsReader`: serial port reading and baud-rate detection (Linux `termios`, Android `UsbManager`).
   - `GpsConfig`, `GpsConfigDialog`, `AgpsUploader`: GPS settings and u-blox A-GPS upload.
   - `MapPoint`, `MapPointDialog`, `PointCollectionJob`, `LocalPointAverager`, `PointDatabase`, `SavedPointsDialog`, `OpenProjectDialog`: point collection, averaging, projects, SQLite storage, and CSV export.
+  - `FirebaseAuth`, `PointSync`, `AccountDialog`: Firebase email/password sign-in and two-way point sync over the REST APIs. `firestore.rules` holds the security rules.
   - `RinexConverter`, `PpkProcessor`, `PpkProcessDialog`, `PpkFinishDialog`: RINEX conversion and local RTKLIB PPK post-processing.
   - `CorsDownloader`, `CorsStationDialog`, `HatanakaDecoder`, `src/hatanaka/`: public CORS downloads, station picker, and CRINEX decompression.
 - `tests/`: GoogleTest unit tests.

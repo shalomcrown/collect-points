@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr int kSchemaVersion = 6;
+constexpr int kSchemaVersion = 7;
 
 const QString kColumns = QStringLiteral(
         "id, project, name, timestamp_utc, method, lat, lon, alt, gps_lat, gps_lon, gps_alt, distance_m, "
@@ -89,6 +89,50 @@ PointRecord recordFromQuery(const QSqlQuery& query) {
     record.stopReason = query.value(36).toString();
     record.ppkEpochs = optionalInt(query.value(37));
     return record;
+}
+
+//================================================================================
+// Every stored column except the id and the sync bookkeeping.
+QList<QPair<QString, QVariant>> columnValues(const PointRecord& record) {
+    return {
+            {QStringLiteral("project"), record.project.isEmpty() ? QStringLiteral("") : record.project},
+            {QStringLiteral("name"), record.name},
+            {QStringLiteral("timestamp_utc"), record.timestampUtc},
+            {QStringLiteral("method"), pointMethodToString(record.method)},
+            {QStringLiteral("lat"), record.lat},
+            {QStringLiteral("lon"), record.lon},
+            {QStringLiteral("alt"), variantOf(record.alt)},
+            {QStringLiteral("gps_lat"), variantOf(record.gpsLat)},
+            {QStringLiteral("gps_lon"), variantOf(record.gpsLon)},
+            {QStringLiteral("gps_alt"), variantOf(record.gpsAlt)},
+            {QStringLiteral("distance_m"), variantOf(record.distanceM)},
+            {QStringLiteral("h_acc_m"), variantOf(record.hAccM)},
+            {QStringLiteral("v_acc_m"), variantOf(record.vAccM)},
+            {QStringLiteral("gps_type"), record.gpsType},
+            {QStringLiteral("sats_used"), variantOf(record.satsUsed)},
+            {QStringLiteral("sats_in_view"), variantOf(record.satsInView)},
+            {QStringLiteral("hdop"), variantOf(record.hdop)},
+            {QStringLiteral("pdop"), variantOf(record.pdop)},
+            {QStringLiteral("avg_h_std_m"), variantOf(record.avgHStdM)},
+            {QStringLiteral("avg_v_std_m"), variantOf(record.avgVStdM)},
+            {QStringLiteral("ppk_file"), record.ppkFile.isEmpty() ? QStringLiteral("") : record.ppkFile},
+            {QStringLiteral("ppk_lat"), variantOf(record.ppkLat)},
+            {QStringLiteral("ppk_lon"), variantOf(record.ppkLon)},
+            {QStringLiteral("ppk_alt"), variantOf(record.ppkAlt)},
+            {QStringLiteral("ppk_quality"), record.ppkQuality.isEmpty() ? QStringLiteral("") : record.ppkQuality},
+            {QStringLiteral("ppk_h_std_m"), variantOf(record.ppkHStdM)},
+            {QStringLiteral("ppk_v_std_m"), variantOf(record.ppkVStdM)},
+            {QStringLiteral("ppk_ar_ratio"), variantOf(record.ppkArRatio)},
+            {QStringLiteral("ppk_baseline_km"), variantOf(record.ppkBaselineKm)},
+            {QStringLiteral("ppk_base_name"), record.ppkBaseName.isEmpty() ? QStringLiteral("") : record.ppkBaseName},
+            {QStringLiteral("collect_max_s"), variantOf(record.collectMaxS)},
+            {QStringLiteral("collect_stop_below_m"), variantOf(record.collectStopBelowM)},
+            {QStringLiteral("collect_window_s"), variantOf(record.collectWindowS)},
+            {QStringLiteral("collect_elapsed_s"), variantOf(record.collectElapsedS)},
+            {QStringLiteral("collect_samples"), variantOf(record.collectSamples)},
+            {QStringLiteral("stop_reason"), record.stopReason.isEmpty() ? QStringLiteral("") : record.stopReason},
+            {QStringLiteral("ppk_epochs"), variantOf(record.ppkEpochs)},
+    };
 }
 
 //================================================================================
@@ -183,7 +227,10 @@ bool PointDatabase::open(const QString& path, QString* error) {
             " collect_elapsed_s INTEGER,"
             " collect_samples INTEGER,"
             " stop_reason TEXT NOT NULL DEFAULT '',"
-            " ppk_epochs INTEGER)"));
+            " ppk_epochs INTEGER,"
+            " sync_id TEXT NOT NULL DEFAULT '',"
+            " sync_uid TEXT NOT NULL DEFAULT '',"
+            " sync_dirty INTEGER NOT NULL DEFAULT 1)"));
     if (!created) {
         if (error) {
             *error = query.lastError().text();
@@ -219,6 +266,9 @@ bool PointDatabase::open(const QString& path, QString* error) {
             {QStringLiteral("collect_samples"), QStringLiteral("INTEGER")},
             {QStringLiteral("stop_reason"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
             {QStringLiteral("ppk_epochs"), QStringLiteral("INTEGER")},
+            {QStringLiteral("sync_id"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+            {QStringLiteral("sync_uid"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+            {QStringLiteral("sync_dirty"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
     };
     for (const auto& [colName, colDef] : migrations) {
         if (!existingCols.contains(colName)) {
@@ -228,6 +278,22 @@ bool PointDatabase::open(const QString& path, QString* error) {
                 }
                 return false;
             }
+        }
+    }
+
+    // sync_id is filled here for points saved by a version without sync.
+    const QStringList syncSetup = {
+            QStringLiteral("CREATE TABLE IF NOT EXISTS sync_deletions (sync_id TEXT PRIMARY KEY, uid TEXT NOT NULL)"),
+            QStringLiteral("CREATE TABLE IF NOT EXISTS sync_state (uid TEXT PRIMARY KEY, cursor TEXT NOT NULL)"),
+            QStringLiteral("UPDATE points SET sync_id = lower(hex(randomblob(16))) WHERE sync_id = ''"),
+            QStringLiteral("CREATE INDEX IF NOT EXISTS points_sync_id ON points (sync_id)"),
+    };
+    for (const QString& statement : syncSetup) {
+        if (!query.exec(statement)) {
+            if (error) {
+                *error = query.lastError().text();
+            }
+            return false;
         }
     }
 
@@ -243,53 +309,20 @@ bool PointDatabase::isOpen() const {
 
 //================================================================================
 std::optional<qint64> PointDatabase::insert(const PointRecord& record, QString* error) {
+    const auto values = columnValues(record);
+    QStringList names{QStringLiteral("sync_id")};
+    QStringList marks{QStringLiteral("?")};
+    for (const auto& [name, value] : values) {
+        names << name;
+        marks << QStringLiteral("?");
+    }
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.prepare(QStringLiteral(
-            "INSERT INTO points (project, name, timestamp_utc, method, lat, lon, alt, gps_lat, gps_lon, gps_alt, "
-            "distance_m, h_acc_m, v_acc_m, gps_type, sats_used, sats_in_view, hdop, pdop, "
-            "avg_h_std_m, avg_v_std_m, ppk_file, "
-            "ppk_lat, ppk_lon, ppk_alt, ppk_quality, ppk_h_std_m, ppk_v_std_m, ppk_ar_ratio, ppk_baseline_km, "
-            "ppk_base_name, "
-            "collect_max_s, collect_stop_below_m, collect_window_s, collect_elapsed_s, collect_samples, stop_reason, ppk_epochs) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?, ?)"));
-    query.addBindValue(record.project.isEmpty() ? QStringLiteral("") : record.project);
-    query.addBindValue(record.name);
-    query.addBindValue(record.timestampUtc);
-    query.addBindValue(pointMethodToString(record.method));
-    query.addBindValue(record.lat);
-    query.addBindValue(record.lon);
-    query.addBindValue(variantOf(record.alt));
-    query.addBindValue(variantOf(record.gpsLat));
-    query.addBindValue(variantOf(record.gpsLon));
-    query.addBindValue(variantOf(record.gpsAlt));
-    query.addBindValue(variantOf(record.distanceM));
-    query.addBindValue(variantOf(record.hAccM));
-    query.addBindValue(variantOf(record.vAccM));
-    query.addBindValue(record.gpsType);
-    query.addBindValue(variantOf(record.satsUsed));
-    query.addBindValue(variantOf(record.satsInView));
-    query.addBindValue(variantOf(record.hdop));
-    query.addBindValue(variantOf(record.pdop));
-    query.addBindValue(variantOf(record.avgHStdM));
-    query.addBindValue(variantOf(record.avgVStdM));
-    query.addBindValue(record.ppkFile.isEmpty() ? QStringLiteral("") : record.ppkFile);
-    query.addBindValue(variantOf(record.ppkLat));
-    query.addBindValue(variantOf(record.ppkLon));
-    query.addBindValue(variantOf(record.ppkAlt));
-    query.addBindValue(record.ppkQuality.isEmpty() ? QStringLiteral("") : record.ppkQuality);
-    query.addBindValue(variantOf(record.ppkHStdM));
-    query.addBindValue(variantOf(record.ppkVStdM));
-    query.addBindValue(variantOf(record.ppkArRatio));
-    query.addBindValue(variantOf(record.ppkBaselineKm));
-    query.addBindValue(record.ppkBaseName.isEmpty() ? QStringLiteral("") : record.ppkBaseName);
-    query.addBindValue(variantOf(record.collectMaxS));
-    query.addBindValue(variantOf(record.collectStopBelowM));
-    query.addBindValue(variantOf(record.collectWindowS));
-    query.addBindValue(variantOf(record.collectElapsedS));
-    query.addBindValue(variantOf(record.collectSamples));
-    query.addBindValue(record.stopReason.isEmpty() ? QStringLiteral("") : record.stopReason);
-    query.addBindValue(variantOf(record.ppkEpochs));
+    query.prepare(QStringLiteral("INSERT INTO points (%1) VALUES (%2)")
+                          .arg(names.join(QStringLiteral(", ")), marks.join(QStringLiteral(", "))));
+    query.addBindValue(QUuid::createUuid().toString(QUuid::Id128));
+    for (const auto& [name, value] : values) {
+        query.addBindValue(value);
+    }
 
     if (!query.exec()) {
         if (error) {
@@ -355,16 +388,7 @@ QStringList PointDatabase::projects() const {
 
 //================================================================================
 bool PointDatabase::remove(qint64 id, QString* error) {
-    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.prepare(QStringLiteral("DELETE FROM points WHERE id = ?"));
-    query.addBindValue(id);
-    if (!query.exec()) {
-        if (error) {
-            *error = query.lastError().text();
-        }
-        return false;
-    }
-    return query.numRowsAffected() > 0;
+    return removeWhere(QStringLiteral("id = ?"), id, error) > 0;
 }
 
 //================================================================================
@@ -372,16 +396,40 @@ int PointDatabase::removeProject(const QString& project, QString* error) {
     if (project.trimmed().isEmpty()) {
         return 0;
     }
-    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    query.prepare(QStringLiteral("DELETE FROM points WHERE project = ?"));
-    query.addBindValue(project);
-    if (!query.exec()) {
-        if (error) {
-            *error = query.lastError().text();
+    return removeWhere(QStringLiteral("project = ?"), project, error);
+}
+
+//================================================================================
+// Deletes points and remembers the synced ones, so they are deleted on the server too.
+int PointDatabase::removeWhere(const QString& condition, const QVariant& value, QString* error) {
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName, false);
+    db.transaction();
+    QSqlQuery query(db);
+    const QStringList statements = {
+            QStringLiteral("INSERT OR REPLACE INTO sync_deletions (sync_id, uid) "
+                           "SELECT sync_id, sync_uid FROM points WHERE sync_uid <> '' AND %1").arg(condition),
+            QStringLiteral("DELETE FROM points WHERE %1").arg(condition),
+    };
+    for (const QString& statement : statements) {
+        query.prepare(statement);
+        query.addBindValue(value);
+        if (!query.exec()) {
+            if (error) {
+                *error = query.lastError().text();
+            }
+            db.rollback();
+            return -1;
         }
+    }
+    const int removed = query.numRowsAffected();
+    if (!db.commit()) {
+        if (error) {
+            *error = db.lastError().text();
+        }
+        db.rollback();
         return -1;
     }
-    return query.numRowsAffected();
+    return removed;
 }
 
 //================================================================================
@@ -395,8 +443,8 @@ bool PointDatabase::updatePpkResult(const PointRecord& record, QString* error) {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral(
             "UPDATE points SET ppk_lat = ?, ppk_lon = ?, ppk_alt = ?, ppk_quality = ?, "
-            "ppk_h_std_m = ?, ppk_v_std_m = ?, ppk_ar_ratio = ?, ppk_baseline_km = ?, ppk_base_name = ? "
-            "WHERE id = ?"));
+            "ppk_h_std_m = ?, ppk_v_std_m = ?, ppk_ar_ratio = ?, ppk_baseline_km = ?, ppk_base_name = ?, "
+            "sync_dirty = sync_dirty + 1 WHERE id = ?"));
     query.addBindValue(variantOf(record.ppkLat));
     query.addBindValue(variantOf(record.ppkLon));
     query.addBindValue(variantOf(record.ppkAlt));
@@ -414,6 +462,133 @@ bool PointDatabase::updatePpkResult(const PointRecord& record, QString* error) {
         return false;
     }
     return query.numRowsAffected() > 0;
+}
+
+//================================================================================
+QList<PendingPoint> PointDatabase::pendingPoints(const QString& uid) const {
+    QList<PendingPoint> points;
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT %1, sync_id, sync_dirty FROM points "
+                                 "WHERE sync_dirty > 0 AND sync_uid IN ('', ?) ORDER BY id").arg(kColumns));
+    query.addBindValue(uid);
+    if (query.exec()) {
+        while (query.next()) {
+            points.append({recordFromQuery(query), query.value(QStringLiteral("sync_id")).toString(),
+                           query.value(QStringLiteral("sync_dirty")).toInt()});
+        }
+    }
+    return points;
+}
+
+//================================================================================
+QStringList PointDatabase::pendingDeletions(const QString& uid) const {
+    QStringList ids;
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT sync_id FROM sync_deletions WHERE uid = ?"));
+    query.addBindValue(uid);
+    if (query.exec()) {
+        while (query.next()) {
+            ids << query.value(0).toString();
+        }
+    }
+    return ids;
+}
+
+//================================================================================
+bool PointDatabase::claimForSync(qint64 id, const QString& uid) {
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("UPDATE points SET sync_uid = ? WHERE id = ? AND sync_uid IN ('', ?)"));
+    query.addBindValue(uid);
+    query.addBindValue(id);
+    query.addBindValue(uid);
+    return query.exec() && query.numRowsAffected() > 0;
+}
+
+//================================================================================
+void PointDatabase::markSynced(qint64 id, int revision) {
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("UPDATE points SET sync_dirty = 0 WHERE id = ? AND sync_dirty = ?"));
+    query.addBindValue(id);
+    query.addBindValue(revision);
+    query.exec();
+}
+
+//================================================================================
+void PointDatabase::clearDeletion(const QString& syncId) {
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM sync_deletions WHERE sync_id = ?"));
+    query.addBindValue(syncId);
+    query.exec();
+}
+
+//================================================================================
+bool PointDatabase::applyRemotePoint(const QString& uid, const QString& syncId, const PointRecord& record) {
+    if (pendingDeletions(uid).contains(syncId)) {
+        return false;
+    }
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT id, sync_dirty FROM points WHERE sync_id = ?"));
+    query.addBindValue(syncId);
+    if (!query.exec()) {
+        return false;
+    }
+    qint64 id = -1;
+    if (query.next()) {
+        if (query.value(1).toInt() > 0) {
+            return false;
+        }
+        id = query.value(0).toLongLong();
+    } else {
+        const std::optional<qint64> inserted = insert(record);
+        if (!inserted) {
+            return false;
+        }
+        id = *inserted;
+    }
+
+    QStringList assignments;
+    QVariantList values;
+    for (const auto& [name, value] : columnValues(record)) {
+        // The raw recording exists only on the device that made it.
+        if (name != QLatin1String("ppk_file")) {
+            assignments << name + QStringLiteral(" = ?");
+            values << value;
+        }
+    }
+    query.prepare(QStringLiteral("UPDATE points SET %1, sync_id = ?, sync_uid = ?, sync_dirty = 0 WHERE id = ?")
+                          .arg(assignments.join(QStringLiteral(", "))));
+    values << syncId << uid << id;
+    for (const QVariant& value : values) {
+        query.addBindValue(value);
+    }
+    return query.exec();
+}
+
+//================================================================================
+bool PointDatabase::applyRemoteDeletion(const QString& uid, const QString& syncId) {
+    clearDeletion(syncId);
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("DELETE FROM points WHERE sync_id = ? AND sync_uid = ?"));
+    query.addBindValue(syncId);
+    query.addBindValue(uid);
+    return query.exec() && query.numRowsAffected() > 0;
+}
+
+//================================================================================
+QString PointDatabase::syncCursor(const QString& uid) const {
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("SELECT cursor FROM sync_state WHERE uid = ?"));
+    query.addBindValue(uid);
+    return query.exec() && query.next() ? query.value(0).toString() : QString();
+}
+
+//================================================================================
+void PointDatabase::setSyncCursor(const QString& uid, const QString& cursor) {
+    QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
+    query.prepare(QStringLiteral("INSERT OR REPLACE INTO sync_state (uid, cursor) VALUES (?, ?)"));
+    query.addBindValue(uid);
+    query.addBindValue(cursor.isEmpty() ? QStringLiteral("") : cursor);
+    query.exec();
 }
 
 //================================================================================
