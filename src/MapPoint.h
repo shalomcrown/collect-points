@@ -13,6 +13,7 @@ struct GpsSnapshot {
     double lat = 0.0;
     double lon = 0.0;
     std::optional<double> altMsl;
+    std::optional<double> undulationM;  // geoid height above the ellipsoid, as reported by the receiver
     std::optional<double> hAccM;
     std::optional<double> vAccM;
     QString gpsType;
@@ -41,7 +42,7 @@ struct PointRecord {
     PointMethod method = PointMethod::MapCoordinates;
     double lat = 0.0;
     double lon = 0.0;
-    std::optional<double> alt;
+    std::optional<double> alt;  // above sea level, unless hasEllipsoidalAlt()
     std::optional<double> gpsLat;
     std::optional<double> gpsLon;
     std::optional<double> gpsAlt;
@@ -76,6 +77,8 @@ struct PointRecord {
     std::optional<int> collectSamples;        // averaging only
     QString stopReason;                       // see StopReason
     std::optional<int> ppkEpochs;             // raw observation epochs recorded; empty if not recording
+
+    std::optional<double> undulationM;        // ellipsoidal height = alt + undulationM
 };
 
 //================================================================================
@@ -88,6 +91,11 @@ double proximityLimitMeters(std::optional<double> hAccM);
 PointRecord makePointRecord(const QString& name, PointMethod method, double mapLat, double mapLon,
                             const GpsSnapshot& gps, const QDateTime& nowUtc,
                             const QString& project = {});
+
+//================================================================================
+// Older versions saved the ellipsoidal height of u-blox device averaging as alt. Those points are
+// the ones without an undulation, which is always saved with such a height now.
+bool hasEllipsoidalAlt(const PointRecord& record);
 
 //================================================================================
 QString pointMethodToString(PointMethod method);

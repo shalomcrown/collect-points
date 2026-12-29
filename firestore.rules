@@ -37,7 +37,7 @@ service cloud.firestore {
                'deleted', 'updatedAt', 'name', 'timestampUtc', 'method', 'lat', 'lon', 'project',
                'alt', 'gpsLat', 'gpsLon', 'gpsAlt', 'distanceM', 'hAccM', 'vAccM', 'hdop', 'pdop',
                'avgHStdM', 'avgVStdM', 'ppkLat', 'ppkLon', 'ppkAlt', 'ppkHStdM', 'ppkVStdM',
-               'ppkArRatio', 'ppkBaselineKm', 'collectStopBelowM',
+               'ppkArRatio', 'ppkBaselineKm', 'collectStopBelowM', 'undulationM',
                'satsUsed', 'satsInView', 'collectMaxS', 'collectWindowS', 'collectElapsedS',
                'collectSamples', 'ppkEpochs',
                'gpsType', 'ppkQuality', 'ppkBaseName', 'stopReason'])
@@ -54,7 +54,7 @@ service cloud.firestore {
           && isNumber(d, 'avgHStdM') && isNumber(d, 'avgVStdM') && isNumber(d, 'ppkLat')
           && isNumber(d, 'ppkLon') && isNumber(d, 'ppkAlt') && isNumber(d, 'ppkHStdM')
           && isNumber(d, 'ppkVStdM') && isNumber(d, 'ppkArRatio') && isNumber(d, 'ppkBaselineKm')
-          && isNumber(d, 'collectStopBelowM')
+          && isNumber(d, 'collectStopBelowM') && isNumber(d, 'undulationM')
           && isCount(d, 'satsUsed') && isCount(d, 'satsInView') && isCount(d, 'collectMaxS')
           && isCount(d, 'collectWindowS') && isCount(d, 'collectElapsedS')
           && isCount(d, 'collectSamples') && isCount(d, 'ppkEpochs');

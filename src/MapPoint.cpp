@@ -41,6 +41,7 @@ PointRecord makePointRecord(const QString& name, PointMethod method, double mapL
         record.gpsLat = gps.lat;
         record.gpsLon = gps.lon;
         record.gpsAlt = gps.altMsl;
+        record.undulationM = gps.undulationM;
         record.distanceM = Geo::distanceMeters(mapLat, mapLon, gps.lat, gps.lon);
         record.hAccM = gps.hAccM;
         record.vAccM = gps.vAccM;
@@ -55,6 +56,12 @@ PointRecord makePointRecord(const QString& name, PointMethod method, double mapL
     }
 
     return record;
+}
+
+//================================================================================
+bool hasEllipsoidalAlt(const PointRecord& record) {
+    return record.method == PointMethod::DeviceAveraging && record.alt && !record.undulationM &&
+           record.gpsType.contains(QStringLiteral("u-blox"), Qt::CaseInsensitive);
 }
 
 //================================================================================

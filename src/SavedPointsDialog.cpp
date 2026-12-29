@@ -1,7 +1,10 @@
 #include "SavedPointsDialog.h"
 
+#include "GeoCoord.h"
 #include "PointDatabase.h"
 #include "PpkFinishDialog.h"
+#include "RtkBaseDialog.h"
+#include "SerialGpsReader.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -29,6 +32,7 @@
 namespace {
 
 constexpr int kIdRole = Qt::UserRole + 1;
+constexpr double kMaxBaseDistanceMeters = 20.0;
 
 //================================================================================
 QString optionalText(const std::optional<double>& value, int precision) {
@@ -97,10 +101,14 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
 
     m_deleteButton = new QPushButton(tr("Delete"), this);
     m_ppkButton = new QPushButton(tr("PPK / RINEX..."), this);
+    m_rtkBaseButton = new QPushButton(tr("Set as RTK Base..."), this);
+    m_rtkBaseButton->setObjectName(QStringLiteral("rtkBaseButton"));
+    m_rtkBaseButton->setToolTip(tr("Fix the connected receiver at this point and send RTK corrections."));
     m_exportButton = new QPushButton(tr("Export CSV..."), this);
     auto* closeButton = new QPushButton(tr("Close"), this);
     connect(m_deleteButton, &QPushButton::clicked, this, &SavedPointsDialog::deleteSelected);
     connect(m_ppkButton, &QPushButton::clicked, this, &SavedPointsDialog::openPpkForSelected);
+    connect(m_rtkBaseButton, &QPushButton::clicked, this, &SavedPointsDialog::setSelectedAsRtkBase);
     connect(m_exportButton, &QPushButton::clicked, this, &SavedPointsDialog::exportCsv);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
@@ -114,11 +122,13 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
             }
         }
         m_ppkButton->setEnabled(hasPpk);
+        m_rtkBaseButton->setEnabled(rows.size() == 1);
     });
 
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(m_deleteButton);
     buttons->addWidget(m_ppkButton);
+    buttons->addWidget(m_rtkBaseButton);
     buttons->addStretch(1);
     buttons->addWidget(m_exportButton);
     buttons->addWidget(closeButton);
@@ -168,7 +178,7 @@ void SavedPointsDialog::reload() {
             displayTimestamp(r.timestampUtc),
             QString::number(r.lat, 'f', 7),
             QString::number(r.lon, 'f', 7),
-            optionalText(displayAlt, 2),
+            hasEllipsoidalAlt(r) ? tr("%1 (ellipsoidal)").arg(optionalText(displayAlt, 2)) : optionalText(displayAlt, 2),
             pointMethodDisplayName(r.method),
             optionalText(r.avgHStdM, 3),
             optionalText(r.avgVStdM, 3),
@@ -194,6 +204,7 @@ void SavedPointsDialog::reload() {
     m_table->resizeColumnsToContents();
     m_deleteButton->setEnabled(false);
     m_ppkButton->setEnabled(false);
+    m_rtkBaseButton->setEnabled(false);
     m_exportButton->setEnabled(!m_records.isEmpty());
 }
 
@@ -210,6 +221,66 @@ void SavedPointsDialog::openPpkForSelected() {
 
     PpkFinishDialog dialog(m_records[r], GnssProtocol::None, this);
     dialog.exec();
+}
+
+//================================================================================
+void SavedPointsDialog::setBaseReceiver(SerialGpsReader* receiver, const QString& blockedReason) {
+    m_baseReceiver = receiver;
+    m_baseBlockedReason = blockedReason;
+}
+
+//================================================================================
+void SavedPointsDialog::setSelectedAsRtkBase() {
+    const auto rows = m_table->selectionModel()->selectedRows();
+    if (rows.size() != 1 || rows.first().row() >= m_records.size()) {
+        return;
+    }
+    const QString title = tr("Set as RTK Base");
+    if (!m_baseBlockedReason.isEmpty()) {
+        QMessageBox::information(this, title, m_baseBlockedReason);
+        return;
+    }
+    const GnssProtocol protocol = m_baseReceiver ? m_baseReceiver->primaryProtocol() : GnssProtocol::None;
+    if (!m_baseReceiver || !m_baseReceiver->isRunning() ||
+        (protocol != GnssProtocol::Ubx && protocol != GnssProtocol::NovatelBinary && protocol != GnssProtocol::Sbf)) {
+        QMessageBox::information(this, title, tr("Connect a u-blox, NovAtel or Septentrio receiver first "
+                                                 "(Configure GPS). It must send its own binary messages, "
+                                                 "not only NMEA."));
+        return;
+    }
+
+    RtkBaseDialog dialog(m_records[rows.first().row()], protocol, m_baseReceiver->undulation(),
+                         m_baseReceiver->detectedSeptentrioPort(), this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const BaseStationSettings settings = dialog.settings();
+
+    // Receivers stop sending corrections when the fixed position is clearly wrong.
+    if (const auto fix = m_baseReceiver->lastFix()) {
+        const double distance = Geo::distanceMeters(settings.latDeg, settings.lonDeg, fix->lat, fix->lon);
+        if (distance > kMaxBaseDistanceMeters) {
+            const auto answer = QMessageBox::warning(
+                    this, title,
+                    tr("This point is %1 m from the receiver's current position. The antenna must be on the point, "
+                       "or rovers will get wrong positions or no corrections.\n\nContinue anyway?")
+                            .arg(distance, 0, 'f', 0),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (answer != QMessageBox::Yes) {
+                return;
+            }
+        }
+    }
+
+    // The connection may have changed while the dialogs were open.
+    if (m_baseReceiver->primaryProtocol() != protocol || !m_baseReceiver->setBaseStation(settings)) {
+        QMessageBox::warning(this, title, tr("Could not send the base station commands to the receiver."));
+        return;
+    }
+    QMessageBox::information(
+            this, title,
+            tr("The base station commands were sent. Check that a rover receives corrections before relying on it.\n\n"
+               "The setting is not saved in the receiver, so it is lost when the receiver restarts."));
 }
 
 //================================================================================

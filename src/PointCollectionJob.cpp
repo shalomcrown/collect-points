@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include <cmath>
+#include <limits>
 
 namespace {
 
@@ -352,7 +353,7 @@ void PointCollectionJob::onTick() {
             p.hasPosition = m_lastDeviceStatus.hasPosition;
             p.lat = m_lastDeviceStatus.lat;
             p.lon = m_lastDeviceStatus.lon;
-            p.alt = m_lastDeviceStatus.alt;
+            p.alt = deviceAltMsl().value_or(std::numeric_limits<double>::quiet_NaN());
             if (m_lastDeviceStatus.hStdM >= 0.0) {
                 p.jitterOrStdM = m_lastDeviceStatus.hStdM;
                 parts << QStringLiteral("SD %1 m").arg(m_lastDeviceStatus.hStdM, 0, 'f', 3);
@@ -418,6 +419,20 @@ void PointCollectionJob::stopHardwareModes() {
 }
 
 //================================================================================
+std::optional<double> PointCollectionJob::deviceAltMsl() const {
+    if (!std::isfinite(m_lastDeviceStatus.alt)) {
+        return std::nullopt;
+    }
+    if (!m_lastDeviceStatus.altIsEllipsoidal) {
+        return m_lastDeviceStatus.alt;
+    }
+    if (!m_latestGps.undulationM) {
+        return std::nullopt;
+    }
+    return m_lastDeviceStatus.alt - *m_latestGps.undulationM;
+}
+
+//================================================================================
 void PointCollectionJob::finalizeAndEmit(const QString& stopReason) {
     m_active = false;
     m_tickTimer->stop();
@@ -452,9 +467,7 @@ void PointCollectionJob::finalizeAndEmit(const QString& stopReason) {
             finalGps.valid = true;
             finalGps.lat = m_lastDeviceStatus.lat;
             finalGps.lon = m_lastDeviceStatus.lon;
-            if (std::isfinite(m_lastDeviceStatus.alt)) {
-                finalGps.altMsl = m_lastDeviceStatus.alt;
-            }
+            finalGps.altMsl = deviceAltMsl();  // empty rather than wrong when it cannot be converted
             if (m_lastDeviceStatus.hStdM >= 0.0) {
                 avgHStdM = m_lastDeviceStatus.hStdM;
             }

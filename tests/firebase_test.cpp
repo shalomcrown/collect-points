@@ -132,7 +132,8 @@ struct Device {
 
 //================================================================================
 TEST(FirestorePointTest, RoundTripsKnownFieldsAndOmitsUnknownOnes) {
-    const PointRecord record = samplePoint(QStringLiteral("מרפסת"));
+    PointRecord record = samplePoint(QStringLiteral("מרפסת"));
+    record.undulationM = 17.9;
     const QJsonObject fields = FirestorePoint::toFields(record);
     EXPECT_FALSE(fields.contains(QStringLiteral("alt")));
     EXPECT_FALSE(fields.contains(QStringLiteral("ppkFile")));
@@ -149,6 +150,7 @@ TEST(FirestorePointTest, RoundTripsKnownFieldsAndOmitsUnknownOnes) {
     EXPECT_EQ(back.stopReason, StopReason::kManual);
     EXPECT_FALSE(back.alt.has_value());
     EXPECT_FALSE(back.ppkEpochs.has_value());
+    EXPECT_EQ(back.undulationM, 17.9);
 }
 
 //================================================================================
@@ -412,7 +414,7 @@ TEST_F(FirebaseEmulatorTest, RulesRefuseOtherUsersAndBadData) {
     PointRecord full = samplePoint(QStringLiteral("FULL"));
     full.alt = full.gpsLat = full.gpsLon = full.gpsAlt = full.distanceM = full.vAccM = full.hdop = full.pdop = 1.5;
     full.avgHStdM = full.avgVStdM = full.ppkLat = full.ppkLon = full.ppkAlt = full.ppkHStdM = full.ppkVStdM = 1.5;
-    full.ppkArRatio = full.ppkBaselineKm = full.collectStopBelowM = 1.5;
+    full.ppkArRatio = full.ppkBaselineKm = full.collectStopBelowM = full.undulationM = 1.5;
     full.satsInView = full.collectMaxS = full.collectWindowS = full.collectElapsedS = full.ppkEpochs = 5;
     full.gpsType = full.ppkQuality = full.ppkBaseName = QStringLiteral("x");
     QJsonObject good = FirestorePoint::toFields(full);

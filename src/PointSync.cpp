@@ -58,6 +58,7 @@ constexpr DoubleField kDoubleFields[] = {
         {"ppkArRatio", &PointRecord::ppkArRatio},
         {"ppkBaselineKm", &PointRecord::ppkBaselineKm},
         {"collectStopBelowM", &PointRecord::collectStopBelowM},
+        {"undulationM", &PointRecord::undulationM},
 };
 constexpr IntField kIntFields[] = {
         {"satsUsed", &PointRecord::satsUsed},

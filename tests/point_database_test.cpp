@@ -114,6 +114,7 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     written.collectSamples = 59;
     written.stopReason = StopReason::kManual;
     written.ppkEpochs = 0;
+    written.undulationM = 17.9;
     ASSERT_TRUE(db.insert(written).has_value());
 
     PointRecord unknown = sampleRecord(QStringLiteral("PT-NONE"), QStringLiteral("2026-12-18T08:00:00Z"));
@@ -145,6 +146,7 @@ TEST(PointDatabaseTest, RoundTripsAllFieldsIncludingUnknownValues) {
     EXPECT_EQ(back.collectSamples, 59);
     EXPECT_EQ(back.stopReason, StopReason::kManual);
     EXPECT_EQ(back.ppkEpochs, 0);
+    EXPECT_EQ(back.undulationM, 17.9);
 
     const PointRecord& none = records[1];
     EXPECT_FALSE(none.alt.has_value());
@@ -301,6 +303,7 @@ TEST(PointDatabaseTest, MigratesV1DatabaseToAddProjectColumn) {
     EXPECT_FALSE(rows[0].avgVStdM.has_value());
     EXPECT_FALSE(rows[0].collectMaxS.has_value());
     EXPECT_FALSE(rows[0].ppkEpochs.has_value());
+    EXPECT_FALSE(rows[0].undulationM.has_value());
     ASSERT_TRUE(rows[0].alt.has_value());
     EXPECT_DOUBLE_EQ(*rows[0].alt, 42.5);
 }
@@ -311,6 +314,42 @@ TEST(PointDatabaseCsvTest, EmptyExportHasOnlyHeaderWithCrlf) {
     EXPECT_TRUE(csv.startsWith(QStringLiteral("id,project,name,timestamp_utc,method,lat,lon,alt,")));
     EXPECT_TRUE(csv.endsWith(QStringLiteral("\r\n")));
     EXPECT_EQ(csvLines(csv).size(), 1);
+}
+
+//================================================================================
+TEST(PointDatabaseCsvTest, ShowsWhichHeightsAreEllipsoidal) {
+    PointRecord record = sampleRecord(QStringLiteral("PT-001"), QStringLiteral("2026-12-18T09:00:00Z"));
+    record.method = PointMethod::DeviceAveraging;
+    record.gpsType = QStringLiteral("u-blox (UBX)");
+    const auto lastCells = [](const PointRecord& r) {
+        return csvLines(PointDatabase::toCsv({r}))[1].split(QLatin1Char(',')).mid(38).join(QLatin1Char(','));
+    };
+    EXPECT_FALSE(hasEllipsoidalAlt(record));
+    EXPECT_EQ(lastCells(record), QStringLiteral(","));
+    record.alt = 48.0;
+    EXPECT_TRUE(hasEllipsoidalAlt(record));
+    EXPECT_EQ(lastCells(record), QStringLiteral(",ellipsoidal"));
+    record.undulationM = 18.0;
+    EXPECT_FALSE(hasEllipsoidalAlt(record));
+    EXPECT_EQ(lastCells(record), QStringLiteral("18.000,msl"));
+}
+
+//================================================================================
+TEST(PointDatabaseTest, RemoteEditWithoutUndulationKeepsTheKnownOne) {
+    QTemporaryDir dir;
+    PointDatabase db;
+    ASSERT_TRUE(db.open(dir.filePath(QStringLiteral("points.db"))));
+    const QString uid = QStringLiteral("ann");
+    const QString id(32, QLatin1Char('a'));
+    PointRecord record = sampleRecord(QStringLiteral("PT-001"), QStringLiteral("2026-12-18T09:00:00Z"));
+    record.undulationM = 18.0;
+    ASSERT_TRUE(db.applyRemotePoint(uid, id, record));
+    record.undulationM.reset();
+    record.name = QStringLiteral("renamed");
+    ASSERT_TRUE(db.applyRemotePoint(uid, id, record));
+    ASSERT_EQ(db.list().size(), 1);
+    EXPECT_EQ(db.list()[0].name, QStringLiteral("renamed"));
+    EXPECT_EQ(db.list()[0].undulationM, 18.0);
 }
 
 //================================================================================
@@ -326,8 +365,8 @@ TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
     const QStringList lines = csvLines(PointDatabase::toCsv({record}));
     ASSERT_EQ(lines.size(), 2);
     const QStringList cells = lines[1].split(QLatin1Char(','));
-    ASSERT_EQ(cells.size(), 38);
-    EXPECT_EQ(lines[0].split(QLatin1Char(',')).size(), 38);
+    ASSERT_EQ(cells.size(), 40);
+    EXPECT_EQ(lines[0].split(QLatin1Char(',')).size(), 40);
     EXPECT_EQ(cells[34], QStringLiteral("58"));      // collect_elapsed_s
     EXPECT_EQ(cells[36], QStringLiteral("manual"));  // stop_reason
     EXPECT_EQ(cells[0], QStringLiteral("7"));

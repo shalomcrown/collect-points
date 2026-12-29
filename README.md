@@ -26,6 +26,7 @@ See [INSTALL.md](INSTALL.md) for step-by-step installation instructions for each
   - **Map coordinates** (`+` reticle) and **current GPS coordinates**.
   - **Local averaging** and **device averaging**, recording final horizontal and vertical standard deviations.
   - **PPK raw observation recording** from external GNSS receivers.
+- **RTK base setup**: fix a connected u-blox, NovAtel, or Septentrio receiver at a saved point and send RTCM 3 (or NovAtel native) corrections.
 - **Projects**: organize points into named projects, switch between projects, or delete a project and its points.
 - **Local PPK post-processing**:
   - In-process RTKLIB static/combined post-processing for raw receiver logs and RINEX files.
@@ -58,6 +59,8 @@ Choose how to save the point:
 
 Each GPS-based point stores the telemetry available when it was saved: horizontal and vertical accuracy, GPS type, UTC date and time, satellites used and in view, HDOP, and PDOP. Points are kept in a local SQLite database (`points.db` in the app data folder) and appear on the map with their names. Use **Saved Points…** to view, delete, or export points to CSV.
 
+Heights from an external receiver are above sea level, and the geoid height the receiver used is saved with them (`undulation_m` in the CSV; add it to `alt` to get the ellipsoidal height). Older versions saved the ellipsoidal height for points averaged on a u-blox device. Those points are marked **(ellipsoidal)** in the list and `ellipsoidal` in the CSV's `alt_type` column.
+
 ### GPS averaging
 
 GPS averaging is the main way to measure a stationary point accurately. Place the antenna on the point with as clear a view of the sky as possible, open the **Map Point** dialog, and under **Use GPS device (background)**:
@@ -85,6 +88,30 @@ For centimetre-level accuracy without a live RTK link, record raw GNSS observati
      - **Local Base File(s)**: select observation files (`.obs`, `.rnx`, `.??o`, `.crx`, `.??d`, `.ubx`, `.sbf`, `.gps`) and optional navigation files, with optional base position override.
      - **Public CORS Source**: choose a provider (NOAA CORS or IGS / BKG Data Center) and enter a 4-character station ID, or click **Select on Map…** to pick a nearby station from the map with coverage circles and a distance-sorted table.
    - Run the solver and check the quality column: `FIX` indicates an ambiguity-fixed solution, while `FLOAT` or `SINGLE` means the position is less certain. Click **Apply** to store the PPK coordinates, quality, horizontal/vertical SD, AR ratio, baseline length, and base name on each point.
+
+### RTK base station
+
+To use a saved point as a static RTK base, put the antenna on the point, connect the receiver, open **Saved Points…**, select the point, and click **Set as RTK Base…**.
+
+1. Check the **ellipsoidal height**. Saved heights are above sea level, so the app converts them with the geoid height saved with the point, or the one the receiver reports now. If the point has no height, or the receiver has not reported a geoid height yet, enter the height above the WGS84 ellipsoid yourself. A NovAtel receiver must have a position fix first. A PPK result is used instead of the saved position when its quality is `FIX`.
+2. Choose the **corrections**:
+   - **RTCM 3 (any rover)**: works with u-blox, NovAtel, and Septentrio rovers that support RTCM 3 MSM.
+   - **NovAtel native**: `NOVATELXOBS`, for NovAtel rovers only. Offered only on a NovAtel receiver.
+   - **Do not change**: sets the fixed position and leaves the correction output as it is.
+3. Choose the receiver **port** that feeds your radio or modem (NovAtel and Septentrio). A u-blox receiver sends on USB, UART1, and UART2.
+
+| Base | RTCM 3 messages |
+|------|-----------------|
+| u-blox (F9P or similar) | 1005, 1074, 1084, 1094, 1124, 1230 |
+| NovAtel OEM7 | 1006, 1008, 1033, 1230, 1074, 1084, 1094, 1114, 1124 |
+| Septentrio | 1006, 1008, 1033, 1230, MSM4 for all constellations |
+
+Limits:
+
+- Older rovers that only understand the legacy 1004/1012 messages are not supported, because those must not be mixed with MSM.
+- On NovAtel, the port chosen for RTCM 3 stops sending everything else. If the app is connected through that port, it stops getting positions until the receiver restarts.
+- The app does not check that the receiver accepted the commands, so confirm that a rover receives corrections.
+- The settings are not saved in the receiver and are lost when it restarts. The port's baud rate and your radio are not configured by the app.
 
 ### Account and sync
 
@@ -201,7 +228,7 @@ POINT_COLLECTOR_GPS_DEVICE=/dev/ttyUSB0 POINT_COLLECTOR_GPS_BAUD=4800 \
   - `GnssProtocol`: NMEA, UBX, SBF, and NovAtel frame parsing.
   - `SerialGpsReader`: serial port reading and baud-rate detection (Linux `termios`, Android `UsbManager`).
   - `GpsConfig`, `GpsConfigDialog`, `AgpsUploader`: GPS settings and u-blox A-GPS upload.
-  - `MapPoint`, `MapPointDialog`, `PointCollectionJob`, `LocalPointAverager`, `PointDatabase`, `SavedPointsDialog`, `OpenProjectDialog`: point collection, averaging, projects, SQLite storage, and CSV export.
+  - `MapPoint`, `MapPointDialog`, `PointCollectionJob`, `LocalPointAverager`, `PointDatabase`, `SavedPointsDialog`, `RtkBaseDialog`, `OpenProjectDialog`: point collection, averaging, RTK base setup, projects, SQLite storage, and CSV export.
   - `FirebaseAuth`, `PointSync`, `AccountDialog`: Firebase email/password sign-in and two-way point sync over the REST APIs. `firestore.rules` holds the security rules.
   - `RinexConverter`, `PpkProcessor`, `PpkProcessDialog`, `PpkFinishDialog`: RINEX conversion and local RTKLIB PPK post-processing.
   - `CorsDownloader`, `CorsStationDialog`, `HatanakaDecoder`, `src/hatanaka/`: public CORS downloads, station picker, and CRINEX decompression.

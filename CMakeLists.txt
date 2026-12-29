@@ -131,6 +131,7 @@ set(POINT_COLLECTOR_SOURCES
         src/OpenProjectDialog.cpp
         src/PpkFinishDialog.cpp
         src/PpkProcessDialog.cpp
+        src/RtkBaseDialog.cpp
         src/SavedPointsDialog.cpp
         src/MainWindow.cpp
 )
@@ -256,6 +257,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             tests/gps_config_test.cpp
             tests/serial_gps_test.cpp
             tests/map_point_test.cpp
+            tests/rtk_base_test.cpp
             tests/point_database_test.cpp
             tests/averaging_ppk_test.cpp
             tests/ppk_processor_test.cpp

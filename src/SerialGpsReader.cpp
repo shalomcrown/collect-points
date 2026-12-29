@@ -10,6 +10,7 @@
 #include <QUdpSocket>
 
 #include <algorithm>
+#include <cmath>
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_ANDROID)
 #include <cerrno>
@@ -141,6 +142,10 @@ SerialGpsReader::SerialGpsReader(QObject* parent)
       m_parser([this](const GnssFix& fix) {
           m_fixReceivedSinceLock = true;
           m_fixWatchdogTimer->stop();
+          m_lastFix = fix;
+          if (std::isfinite(fix.undulationM) && std::abs(fix.undulationM) < 200.0) {
+              m_undulation = fix.undulationM;
+          }
           emit positionUpdated(fix.lat, fix.lon, fix.altitudeMsl, fix.horizontalAccuracyMeters);
           if (fix.fixedPositionMode && !m_fixedModeNotified) {
               m_fixedModeNotified = true;
@@ -406,6 +411,9 @@ bool SerialGpsReader::start(const GpsConfig& config) {
 
 //================================================================================
 void SerialGpsReader::stop() {
+    ++m_commandSequence;
+    m_lastFix.reset();
+    m_undulation.reset();
     m_dwellTimer->stop();
     if (m_reconnectTimer) {
         m_reconnectTimer->stop();
@@ -606,6 +614,32 @@ bool SerialGpsReader::switchToRoverMode() {
 }
 
 //================================================================================
+bool SerialGpsReader::setBaseStation(const BaseStationSettings& settings) {
+    const GnssProtocol protocol = primaryProtocol();
+    const auto cmds = GnssCmd::baseStationCommands(protocol, settings);
+    if (!isRunning() || cmds.empty() || !sendCommands({cmds.front()})) {
+        return false;
+    }
+    m_fixedModeNotified = true;  // the user asked for fixed mode, so do not offer to undo it
+    // Septentrio's CLI can drop a command sent in the same burst as another.
+    const int spacingMs = protocol == GnssProtocol::Sbf ? 250 : 50;
+    const int sequence = ++m_commandSequence;
+    for (std::size_t i = 1; i < cmds.size(); ++i) {
+        QTimer::singleShot(spacingMs * static_cast<int>(i), this, [this, sequence, cmd = cmds[i]]() {
+            if (sequence != m_commandSequence) {
+                return;
+            }
+            if (!sendCommands({cmd})) {
+                ++m_commandSequence;
+                emit statusChanged(tr("Could not send all base station commands to the receiver"));
+            }
+        });
+    }
+    emit statusChanged(tr("Sent base station position to the receiver"));
+    return true;
+}
+
+//================================================================================
 bool SerialGpsReader::sendCommands(const std::vector<std::vector<std::uint8_t>>& commands) {
     for (const auto& cmd : commands) {
         if (!write(QByteArray(reinterpret_cast<const char*>(cmd.data()), static_cast<int>(cmd.size())))) {
@@ -618,6 +652,9 @@ bool SerialGpsReader::sendCommands(const std::vector<std::vector<std::uint8_t>>&
 //================================================================================
 // A network receiver may be serving others, so it is only sent commands if no fix arrives.
 void SerialGpsReader::beginNetworkFixSearch() {
+    ++m_commandSequence;
+    m_lastFix.reset();
+    m_undulation.reset();
     m_parser.reset();
     m_septentrioPort.clear();
     m_fixReceivedSinceLock = false;

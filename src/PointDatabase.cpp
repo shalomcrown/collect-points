@@ -12,14 +12,15 @@
 
 namespace {
 
-constexpr int kSchemaVersion = 7;
+constexpr int kSchemaVersion = 8;
 
 const QString kColumns = QStringLiteral(
         "id, project, name, timestamp_utc, method, lat, lon, alt, gps_lat, gps_lon, gps_alt, distance_m, "
         "h_acc_m, v_acc_m, gps_type, sats_used, sats_in_view, hdop, pdop, avg_h_std_m, avg_v_std_m, ppk_file, "
         "ppk_lat, ppk_lon, ppk_alt, ppk_quality, ppk_h_std_m, ppk_v_std_m, ppk_ar_ratio, ppk_baseline_km, "
         "ppk_base_name, "
-        "collect_max_s, collect_stop_below_m, collect_window_s, collect_elapsed_s, collect_samples, stop_reason, ppk_epochs");
+        "collect_max_s, collect_stop_below_m, collect_window_s, collect_elapsed_s, collect_samples, stop_reason, ppk_epochs, "
+        "undulation_m");
 
 //================================================================================
 QVariant variantOf(const std::optional<double>& value) {
@@ -88,6 +89,7 @@ PointRecord recordFromQuery(const QSqlQuery& query) {
     record.collectSamples = optionalInt(query.value(35));
     record.stopReason = query.value(36).toString();
     record.ppkEpochs = optionalInt(query.value(37));
+    record.undulationM = optionalDouble(query.value(38));
     return record;
 }
 
@@ -132,6 +134,7 @@ QList<QPair<QString, QVariant>> columnValues(const PointRecord& record) {
             {QStringLiteral("collect_samples"), variantOf(record.collectSamples)},
             {QStringLiteral("stop_reason"), record.stopReason.isEmpty() ? QStringLiteral("") : record.stopReason},
             {QStringLiteral("ppk_epochs"), variantOf(record.ppkEpochs)},
+            {QStringLiteral("undulation_m"), variantOf(record.undulationM)},
     };
 }
 
@@ -266,6 +269,7 @@ bool PointDatabase::open(const QString& path, QString* error) {
             {QStringLiteral("collect_samples"), QStringLiteral("INTEGER")},
             {QStringLiteral("stop_reason"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
             {QStringLiteral("ppk_epochs"), QStringLiteral("INTEGER")},
+            {QStringLiteral("undulation_m"), QStringLiteral("REAL")},
             {QStringLiteral("sync_id"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
             {QStringLiteral("sync_uid"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
             {QStringLiteral("sync_dirty"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
@@ -551,7 +555,10 @@ bool PointDatabase::applyRemotePoint(const QString& uid, const QString& syncId, 
     for (const auto& [name, value] : columnValues(record)) {
         // The raw recording exists only on the device that made it.
         if (name != QLatin1String("ppk_file")) {
-            assignments << name + QStringLiteral(" = ?");
+            // App versions that do not know the undulation drop it when they edit a point.
+            assignments << (name == QLatin1String("undulation_m")
+                                    ? QStringLiteral("undulation_m = COALESCE(?, undulation_m)")
+                                    : name + QStringLiteral(" = ?"));
             values << value;
         }
     }
@@ -603,9 +610,16 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
             "id,project,name,timestamp_utc,method,lat,lon,alt,gps_lat,gps_lon,gps_alt,distance_m,"
             "h_acc_m,v_acc_m,gps_type,sats_used,sats_in_view,hdop,pdop,avg_h_std_m,avg_v_std_m,ppk_file,"
             "ppk_lat,ppk_lon,ppk_alt,ppk_quality,ppk_h_std_m,ppk_v_std_m,ppk_ar_ratio,ppk_baseline_km,ppk_base_name,"
-            "collect_max_s,collect_stop_below_m,collect_window_s,collect_elapsed_s,collect_samples,stop_reason,ppk_epochs");
+            "collect_max_s,collect_stop_below_m,collect_window_s,collect_elapsed_s,collect_samples,stop_reason,ppk_epochs,"
+            "undulation_m,alt_type");
 
     for (const PointRecord& r : records) {
+        QString altType;  // empty when unknown
+        if (hasEllipsoidalAlt(r)) {
+            altType = QStringLiteral("ellipsoidal");
+        } else if (r.alt && r.undulationM) {
+            altType = QStringLiteral("msl");
+        }
         QStringList cells;
         cells << QString::number(r.id)
               << csvEscape(r.project)
@@ -644,7 +658,9 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
               << csvInt(r.collectElapsedS)
               << csvInt(r.collectSamples)
               << csvEscape(r.stopReason)
-              << csvInt(r.ppkEpochs);
+              << csvInt(r.ppkEpochs)
+              << csvNumber(r.undulationM, 3)
+              << altType;
         lines << cells.join(QLatin1Char(','));
     }
     return lines.join(QStringLiteral("\r\n")) + QStringLiteral("\r\n");

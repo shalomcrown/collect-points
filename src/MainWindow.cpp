@@ -460,6 +460,9 @@ GpsSnapshot MainWindow::currentGpsSnapshot() const {
         if (std::isfinite(m_lastGpsPosition.alt)) {
             snap.altMsl = m_lastGpsPosition.alt;
         }
+        if (m_gpsConfig.isExternal()) {
+            snap.undulationM = m_serialGps.undulation();
+        }
     }
     if (m_gpsHud.horizontalAccuracyM >= 0.0) {
         snap.hAccM = m_gpsHud.horizontalAccuracyM;
@@ -629,6 +632,10 @@ void MainWindow::openSavedPoints() {
         return;
     }
     SavedPointsDialog dialog(m_points, m_activeProject, this);
+    const bool collecting = m_collectionJob && m_collectionJob->isActive();
+    dialog.setBaseReceiver(m_gpsConfig.isExternal() ? &m_serialGps : nullptr,
+                           collecting ? QStringLiteral("Finish or cancel the current GPS collection first.")
+                                      : QString());
     dialog.exec();
     refreshSavedPointMarkers();
 }

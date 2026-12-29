@@ -9,6 +9,7 @@
 
 #ifdef Q_OS_ANDROID
 #include <atomic>
+#include <optional>
 #include <thread>
 #endif
 
@@ -44,6 +45,18 @@ public:
     // How long to wait for a fix before asking the receiver for one (default 5 s).
     void setFixTimeout(int milliseconds);
     bool switchToRoverMode();
+
+    // Fixes the receiver at a known position as an RTK base. Commands are sent spaced out; true means
+    // the first was sent, not that the receiver accepted them.
+    bool setBaseStation(const BaseStationSettings& settings);
+
+    //================================================================================
+    // Latest fix from this connection, if any.
+    std::optional<GnssFix> lastFix() const { return m_lastFix; }
+
+    //================================================================================
+    // Latest geoid undulation reported by the receiver, if any.
+    std::optional<double> undulation() const { return m_undulation; }
 
     //================================================================================
     QString detectedSeptentrioPort() const { return m_septentrioPort; }
@@ -98,6 +111,9 @@ private:
     bool m_sbfOutputAdded = false;
     bool m_fixedModeNotified = false;
     QByteArray m_sbfReply;
+    std::optional<GnssFix> m_lastFix;
+    std::optional<double> m_undulation;
+    int m_commandSequence = 0;  // changes when queued commands must no longer be sent
     GnssStreamParser m_parser;
     QString m_septentrioPort;
 

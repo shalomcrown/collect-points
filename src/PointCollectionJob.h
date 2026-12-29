@@ -88,6 +88,7 @@ private:
     bool localAveragingDone(double elapsedSeconds) const;
     void stopHardwareModes();
     void finalizeAndEmit(const QString& stopReason);
+    std::optional<double> deviceAltMsl() const;
     QString localStopReason(double elapsedSeconds) const;
 
     CollectionOptions m_options;

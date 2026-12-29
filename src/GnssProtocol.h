@@ -24,6 +24,8 @@ struct GnssFix {
     double lat = 0.0;
     double lon = 0.0;
     double altitudeMsl = std::numeric_limits<double>::quiet_NaN();
+    // Geoid height above the WGS84 ellipsoid: ellipsoidal height = altitudeMsl + undulationM.
+    double undulationM = std::numeric_limits<double>::quiet_NaN();
     double horizontalAccuracyMeters = -1.0;
     double verticalAccuracyMeters = -1.0;
     int satellitesUsed = -1;
@@ -52,9 +54,25 @@ struct GnssAveragingStatus {
     double lat = 0.0;
     double lon = 0.0;
     double alt = std::numeric_limits<double>::quiet_NaN();
+    bool altIsEllipsoidal = false;  // otherwise alt is above sea level
     double hStdM = -1.0;
     double vStdM = -1.0;
     double accuracy3dM = -1.0;
+};
+
+//================================================================================
+// Corrections an RTK base sends to rovers.
+enum class RtkCorrections { None, Rtcm3, NovatelNative };
+
+//================================================================================
+struct BaseStationSettings {
+    double latDeg = 0.0;
+    double lonDeg = 0.0;
+    double ellipsoidalHeightM = 0.0;
+    std::optional<double> undulationM;  // as reported by the receiver; required for NovAtel
+    double accuracyM = 0.0;             // 3D accuracy of the position, 0 if unknown
+    RtkCorrections corrections = RtkCorrections::None;
+    std::string port;                   // correction output port; unused for u-blox (all ports)
 };
 
 //================================================================================
@@ -140,6 +158,11 @@ std::vector<std::vector<std::uint8_t>> forceEnableFixCommands(GnssProtocol proto
 
 // Commands to switch a receiver from Fixed/Static base-station mode back to Rover mode.
 std::vector<std::vector<std::uint8_t>> switchToRoverCommands(GnssProtocol protocol);
+
+// Commands to fix the receiver at a known position as an RTK base and send corrections.
+// Empty if the receiver does not support the request or the settings are not valid.
+std::vector<std::vector<std::uint8_t>> baseStationCommands(GnssProtocol protocol,
+                                                           const BaseStationSettings& settings);
 
 // Seed approximate UTC time and position to speed up cold/warm starts.
 std::vector<std::vector<std::uint8_t>> timeAndPositionSeedCommands(

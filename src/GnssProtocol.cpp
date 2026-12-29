@@ -238,6 +238,9 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.lat = *lat;
             fix.lon = *lon;
             fix.altitudeMsl = parseDouble(fields[9]).value_or(std::numeric_limits<double>::quiet_NaN());
+            if (fields.size() >= 12) {
+                fix.undulationM = parseDouble(fields[11]).value_or(std::numeric_limits<double>::quiet_NaN());
+            }
             if (fix.horizontalAccuracyMeters < 0.0 && telemetry.hdop >= 0.0) {
                 fix.horizontalAccuracyMeters = telemetry.hdop * kUereMeters;
             }
@@ -354,6 +357,7 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.lon = readI32(payload + 24) * 1e-7;
             fix.lat = readI32(payload + 28) * 1e-7;
             fix.altitudeMsl = readI32(payload + 36) / 1000.0;
+            fix.undulationM = readI32(payload + 32) / 1000.0 - fix.altitudeMsl;
             fix.fixedPositionMode = (fixType == 5);
             parsed.fix = fix;
         }
@@ -366,6 +370,7 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         fix.lon = readI32(payload + 4) * 1e-7;
         fix.lat = readI32(payload + 8) * 1e-7;
         fix.altitudeMsl = readI32(payload + 16) / 1000.0;
+        fix.undulationM = readI32(payload + 12) / 1000.0 - fix.altitudeMsl;
         parsed.fix = fix;
     } else if (messageClass == 0x01 && messageId == 0x35 && length >= 8) {
         // NAV-SAT: iTOW@0, version@4, numSvs@5 (total satellites in view across all constellations)
@@ -391,6 +396,7 @@ Parsed parseUbx(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             status.lat = g.lat;
             status.lon = g.lon;
             status.alt = g.alt;
+            status.altIsEllipsoidal = true;
             status.hasPosition = g.valid;
         }
         parsed.averaging = status;
@@ -470,6 +476,7 @@ Parsed parseSbf(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.lat = readF64(p + 16) * kRadToDeg;
             fix.lon = readF64(p + 24) * kRadToDeg;
             fix.altitudeMsl = readF64(p + 32) - readF32(p + 40);
+            fix.undulationM = readF32(p + 40);
             fix.fixedPositionMode = (mode == 3);
             parsed.fix = fix;
         }
@@ -584,6 +591,7 @@ Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
             fix.lat = readF64(payload + 8);
             fix.lon = readF64(payload + 16);
             fix.altitudeMsl = readF64(payload + 24);
+            fix.undulationM = readF32(payload + 32);
             fix.fixedPositionMode = (positionType == 2 || positionType == 3);
             parsed.fix = fix;
         }
@@ -899,6 +907,105 @@ std::vector<std::vector<std::uint8_t>> switchToRoverCommands(GnssProtocol protoc
             return {asciiCommand("FIX NONE\r\n")};
         case GnssProtocol::Ubx:
             return {ubxCfgTmode3Disable()};
+        default:
+            return {};
+    }
+}
+
+//================================================================================
+// Every rover needs the base position (1005 or 1006) and one observation type per constellation.
+// MSM4 is what u-blox, NovAtel and Septentrio rovers all accept; it must not be mixed with MSM7 or
+// the legacy 1004/1012. GLONASS fixing needs 1230, and some rovers use 1033 for it.
+std::vector<std::vector<std::uint8_t>> baseStationCommands(GnssProtocol protocol,
+                                                           const BaseStationSettings& settings) {
+    if (!std::isfinite(settings.latDeg) || std::abs(settings.latDeg) > 90.0 ||
+        !std::isfinite(settings.lonDeg) || std::abs(settings.lonDeg) > 180.0 ||
+        !std::isfinite(settings.ellipsoidalHeightM) || std::abs(settings.ellipsoidalHeightM) > 20000.0 ||
+        !std::isfinite(settings.accuracyM) || settings.accuracyM < 0.0 || settings.accuracyM > 1000.0) {
+        return {};
+    }
+    const bool rtcm = settings.corrections == RtkCorrections::Rtcm3;
+    const bool native = settings.corrections == RtkCorrections::NovatelNative;
+    const std::string& port = settings.port;
+    static const std::regex kPort("(COM|USB)[1-4]");
+    if (protocol != GnssProtocol::Ubx && (rtcm || native) && !std::regex_match(port, kPort)) {
+        return {};
+    }
+
+    std::vector<std::vector<std::uint8_t>> cmds;
+    switch (protocol) {
+        case GnssProtocol::Ubx: {
+            if (native) {
+                return {};
+            }
+            // UBX-CFG-TMODE3: coarse parts in 1e-7 deg and cm, the rest in 1e-9 deg and 0.1 mm.
+            const long long lat = std::llround(settings.latDeg * 1e9);
+            const long long lon = std::llround(settings.lonDeg * 1e9);
+            const long long height = std::llround(settings.ellipsoidalHeightM * 1e4);
+            std::vector<std::uint8_t> payload(40, 0);
+            payload[2] = 2;  // fixed mode
+            payload[3] = 1;  // position is lat/lon/alt
+            putU32(payload, 4, static_cast<std::uint32_t>(static_cast<std::int32_t>(lat / 100)));
+            putU32(payload, 8, static_cast<std::uint32_t>(static_cast<std::int32_t>(lon / 100)));
+            putU32(payload, 12, static_cast<std::uint32_t>(static_cast<std::int32_t>(height / 100)));
+            payload[16] = static_cast<std::uint8_t>(static_cast<std::int8_t>(lat % 100));
+            payload[17] = static_cast<std::uint8_t>(static_cast<std::int8_t>(lon % 100));
+            payload[18] = static_cast<std::uint8_t>(static_cast<std::int8_t>(height % 100));
+            putU32(payload, 20, static_cast<std::uint32_t>(std::llround(settings.accuracyM * 1e4)));
+            cmds.push_back(ubxFrame(0x06, 0x71, payload));
+            if (rtcm) {
+                // Off: MSM7 1077/1087/1097/1127 and moving-base 4072.0/4072.1.
+                for (const std::uint8_t id : {0x4D, 0x57, 0x61, 0x7F, 0xFE, 0xFD}) {
+                    cmds.push_back(ubxCfgMsg(0xF5, id, 0));
+                }
+                // On: 1005, 1074, 1084, 1094, 1124, 1230. u-blox cannot output 1033.
+                for (const std::uint8_t id : {0x05, 0x4A, 0x54, 0x5E, 0x7C, 0xE6}) {
+                    cmds.push_back(ubxCfgMsg(0xF5, id, 1));
+                }
+            }
+            return cmds;
+        }
+        case GnssProtocol::NovatelBinary: {
+            // FIX POSITION takes the height above the receiver's own geoid setting.
+            if (!settings.undulationM || !std::isfinite(*settings.undulationM)) {
+                return {};
+            }
+            std::ostringstream fix;
+            fix << std::fixed << std::setprecision(10) << "FIX POSITION " << settings.latDeg << " "
+                << settings.lonDeg << " " << std::setprecision(4)
+                << settings.ellipsoidalHeightM - *settings.undulationM << "\r\n";
+            cmds.push_back(asciiCommand(fix.str()));
+            if (rtcm) {
+                // NovAtel's documented MSM4 base set. The port still accepts NovAtel commands.
+                cmds.push_back(asciiCommand("UNLOGALL " + port + "\r\n"));
+                cmds.push_back(asciiCommand("INTERFACEMODE " + port + " NOVATEL RTCMV3 OFF\r\n"));
+                for (const char* log : {"RTCM1006 ONTIME 10", "RTCM1008 ONTIME 10 2", "RTCM1033 ONTIME 10 4",
+                                        "RTCM1230 ONTIME 1", "RTCM1074 ONTIME 1", "RTCM1084 ONTIME 1",
+                                        "RTCM1094 ONTIME 1", "RTCM1114 ONTIME 1", "RTCM1124 ONTIME 1"}) {
+                    cmds.push_back(asciiCommand("LOG " + port + " " + log + "\r\n"));
+                }
+            } else if (native) {
+                cmds.push_back(asciiCommand("INTERFACEMODE " + port + " NOVATEL NOVATEL ON\r\n"));
+                cmds.push_back(asciiCommand("LOG " + port + " NOVATELXOBS ONTIME 1\r\n"));
+            }
+            return cmds;
+        }
+        case GnssProtocol::Sbf: {
+            if (native) {
+                return {};
+            }
+            std::ostringstream pos;
+            pos << std::fixed << std::setprecision(9) << "setStaticPosGeodetic,Geodetic1," << settings.latDeg << ","
+                << settings.lonDeg << "," << std::setprecision(4) << settings.ellipsoidalHeightM << "\r\n";
+            cmds.push_back(asciiCommand(pos.str()));
+            cmds.push_back(asciiCommand("setPVTMode,Static,,Geodetic1\r\n"));
+            if (rtcm) {
+                cmds.push_back(asciiCommand("setRTCMv3Output," + port +
+                                            ",RTCM1006+RTCM1008+RTCM1033+RTCM1230+MSM4\r\n"));
+                cmds.push_back(asciiCommand("setDataInOut," + port + ",,+RTCMv3\r\n"));
+            }
+            return cmds;
+        }
         default:
             return {};
     }

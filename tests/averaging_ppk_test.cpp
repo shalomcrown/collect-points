@@ -467,7 +467,81 @@ QByteArray acceptedPpkCommands(int cancelAfterMs) {
     return accepted;
 }
 
+//================================================================================
+// Runs on-board averaging against a stand-in u-blox and returns the point saved when survey-in ends
+// at 48 m above the ellipsoid.
+PointRecord ubloxSurveyInPoint(std::optional<double> undulationM) {
+    const EcefCoord ecef = Geo::geodeticToEcef(32.0853, 34.7818, 48.0);
+    std::vector<std::uint8_t> svin(40, 0);
+    putI32(svin, 12, static_cast<std::int32_t>(std::llround(ecef.x * 100.0)));
+    putI32(svin, 16, static_cast<std::int32_t>(std::llround(ecef.y * 100.0)));
+    putI32(svin, 20, static_cast<std::int32_t>(std::llround(ecef.z * 100.0)));
+    svin[36] = 1;  // valid and no longer active
+    const auto frame = GnssCmd::ubxFrame(0x01, 0x3B, svin);
+    const QByteArray bytes(reinterpret_cast<const char*>(frame.data()), static_cast<qsizetype>(frame.size()));
+
+    PointRecord saved;
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost, 0)) {
+        ADD_FAILURE() << "listen failed";
+        return saved;
+    }
+    QTcpSocket* client = nullptr;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        client = server.nextPendingConnection();
+        client->write(bytes);
+    });
+    SerialGpsReader reader;
+    GpsConfig cfg;
+    cfg.source = GpsConfig::Source::ExternalTcp;
+    cfg.networkHost = QStringLiteral("127.0.0.1");
+    cfg.networkPort = server.serverPort();
+    reader.start(cfg);
+    runEventLoop(200);
+
+    CollectionOptions opts;
+    opts.averaging = AveragingMode::Device;
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.altMsl = 31.0;  // the live height, which must not stand in for the averaged one
+    gps.undulationM = undulationM;
+    gps.gpsType = QStringLiteral("u-blox (UBX)");
+    PointCollectionJob job(opts, &reader, gps);
+    QObject::connect(&reader, &SerialGpsReader::averagingStatusUpdated, &job,
+                     &PointCollectionJob::onDeviceAveragingStatus);
+    bool completed = false;
+    QObject::connect(&job, &PointCollectionJob::completed, &job, [&](const PointRecord& record, GnssProtocol) {
+        saved = record;
+        completed = true;
+    });
+    QString error;
+    EXPECT_TRUE(job.start(&error)) << error.toStdString();
+    if (client) {
+        client->write(bytes);
+    }
+    runEventLoop(200);
+    EXPECT_TRUE(completed);
+    reader.stop();
+    return saved;
+}
+
 }  // namespace
+
+//================================================================================
+TEST(PointCollectionJobTest, UbloxSurveyInHeightIsSavedAboveSeaLevel) {
+    const PointRecord record = ubloxSurveyInPoint(18.0);
+    ASSERT_TRUE(record.alt.has_value());
+    EXPECT_NEAR(*record.alt, 30.0, 0.05);
+    EXPECT_EQ(record.undulationM, 18.0);
+    EXPECT_FALSE(hasEllipsoidalAlt(record));
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, UbloxSurveyInHeightIsLeftOutWhenItCannotBeConverted) {
+    const PointRecord record = ubloxSurveyInPoint(std::nullopt);
+    EXPECT_NEAR(record.lat, 32.0853, 1e-6);
+    EXPECT_FALSE(record.alt.has_value());
+}
 
 //================================================================================
 TEST(PointCollectionJobTest, LowSpreadDoesNotStopEarlyWhenReceiverAccuracyIsPoor) {
