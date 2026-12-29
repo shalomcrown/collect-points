@@ -302,16 +302,18 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     onProviderChanged();
     reloadPoints();
 
+    const QSize hint = sizeHint();
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const QSize avail = screen->availableGeometry().size();
         setMaximumSize(avail);
 #ifdef Q_OS_ANDROID
         resize(avail);
 #else
-        resize(std::min(900, avail.width()), std::min(620, avail.height()));
+        resize(std::min(std::max(900, hint.width()), avail.width()),
+               std::min(std::max(620, hint.height()), avail.height()));
 #endif
     } else {
-        resize(900, 620);
+        resize(std::max(900, hint.width()), std::max(620, hint.height()));
     }
 }
 

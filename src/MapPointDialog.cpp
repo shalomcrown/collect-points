@@ -140,6 +140,7 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
     scroll->setWidget(content);
 
     auto* cancelButton = new QPushButton(tr("Cancel"), this);
@@ -152,20 +153,23 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     rootLayout->addWidget(scroll, 1);
     rootLayout->addWidget(cancelButton);
 
+    m_mapCoordLabel->setText(QStringLiteral("%1, %2").arg(context.mapLat, 0, 'f', 7).arg(context.mapLon, 0, 'f', 7));
+    updateState();
+
+    const QSize hint = sizeHint();
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const QSize avail = screen->availableGeometry().size();
         setMaximumSize(avail);
 #ifdef Q_OS_ANDROID
         resize(avail);
 #else
-        resize(std::min(440, avail.width()), std::min(620, avail.height()));
+        resize(std::min(std::max(440, hint.width()), avail.width()),
+               std::min(std::max(620, hint.height()), avail.height()));
 #endif
     } else {
         setMinimumWidth(380);
+        resize(std::max(440, hint.width()), std::max(620, hint.height()));
     }
-
-    m_mapCoordLabel->setText(QStringLiteral("%1, %2").arg(context.mapLat, 0, 'f', 7).arg(context.mapLon, 0, 'f', 7));
-    updateState();
 }
 
 //================================================================================

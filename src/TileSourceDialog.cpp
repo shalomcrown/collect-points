@@ -118,16 +118,18 @@ TileSourceDialog::TileSourceDialog(
 
     populateList();
 
+    const QSize hint = sizeHint();
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const QSize avail = screen->availableGeometry().size();
         setMaximumSize(avail);
 #ifdef Q_OS_ANDROID
         resize(avail);
 #else
-        resize(std::min(680, avail.width()), std::min(440, avail.height()));
+        resize(std::min(std::max(680, hint.width()), avail.width()),
+               std::min(std::max(440, hint.height()), avail.height()));
 #endif
     } else {
-        resize(680, 440);
+        resize(std::max(680, hint.width()), std::max(440, hint.height()));
     }
 }
 

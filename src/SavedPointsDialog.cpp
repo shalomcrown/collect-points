@@ -131,16 +131,18 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
     layout->addLayout(buttons);
 
     // Keep the dialog within the screen so the table scrolls and the buttons stay reachable.
+    const QSize hint = sizeHint();
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const QSize avail = screen->availableGeometry().size();
         setMaximumSize(avail);
 #ifdef Q_OS_ANDROID
         resize(avail);
 #else
-        resize(std::min(960, avail.width()), std::min(500, avail.height()));
+        resize(std::min(std::max(960, hint.width()), avail.width()),
+               std::min(std::max(500, hint.height()), avail.height()));
 #endif
     } else {
-        resize(900, 480);
+        resize(std::max(900, hint.width()), std::max(480, hint.height()));
     }
 
     reload();

@@ -1,7 +1,12 @@
 #include "GeoCoord.h"
 #include "MapPoint.h"
+#include "MapPointDialog.h"
 
 #include <QDate>
+#include <QGuiApplication>
+#include <QLayout>
+#include <QScreen>
+#include <QScrollArea>
 #include <QTime>
 #include <QTimeZone>
 
@@ -210,4 +215,37 @@ TEST(ParseDurationSecondsTest, RejectsInvalidInputs) {
     EXPECT_FALSE(parseDurationSeconds(QStringLiteral("1:")).has_value());
     EXPECT_FALSE(parseDurationSeconds(QStringLiteral("1:-30")).has_value());
     EXPECT_FALSE(parseDurationSeconds(QStringLiteral("abc")).has_value());
+}
+
+//================================================================================
+TEST(MapPointDialogTest, InitialSizeFitsContentWithoutCutoffWhenScreenAllows) {
+    MapPointContext ctx;
+    ctx.mapLat = 32.1093248;
+    ctx.mapLon = 34.8982685;
+    ctx.gps = validGps(32.1093196, 34.8982717);
+    ctx.gps.altMsl = 29.2;
+    ctx.externalProtocol = GnssProtocol::Ubx;
+    ctx.suggestedName = QStringLiteral("PT-001");
+
+    MapPointDialog dialog(ctx);
+    auto* scroll = dialog.findChild<QScrollArea*>();
+    ASSERT_NE(scroll, nullptr);
+    ASSERT_NE(scroll->widget(), nullptr);
+    EXPECT_EQ(scroll->sizeAdjustPolicy(), QAbstractScrollArea::AdjustToContents);
+
+    const QSize contentHint = scroll->widget()->sizeHint();
+    const QSize dialogHint = dialog.sizeHint();
+    EXPECT_GE(dialogHint.width(), contentHint.width());
+    EXPECT_GE(dialogHint.height(), contentHint.height());
+
+    const QSize avail = QGuiApplication::primaryScreen()
+                                ? QGuiApplication::primaryScreen()->availableGeometry().size()
+                                : QSize(1920, 1080);
+
+    if (dialogHint.width() <= avail.width()) {
+        EXPECT_GE(dialog.width(), dialogHint.width());
+    }
+    if (dialogHint.height() <= avail.height()) {
+        EXPECT_GE(dialog.height(), dialogHint.height());
+    }
 }

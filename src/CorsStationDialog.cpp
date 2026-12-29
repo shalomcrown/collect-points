@@ -132,16 +132,18 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
 
     setStations(CorsDownloader::builtInStations(m_providerId));
 
+    const QSize hint = sizeHint();
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const QSize avail = screen->availableGeometry().size();
         setMaximumSize(avail);
 #ifdef Q_OS_ANDROID
         resize(avail);
 #else
-        resize(std::min(860, avail.width()), std::min(620, avail.height()));
+        resize(std::min(std::max(860, hint.width()), avail.width()),
+               std::min(std::max(620, hint.height()), avail.height()));
 #endif
     } else {
-        resize(860, 620);
+        resize(std::max(860, hint.width()), std::max(620, hint.height()));
     }
 }
 

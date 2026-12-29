@@ -779,16 +779,18 @@ void MainWindow::showAboutDialog() {
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
 
+    const QSize hint = dialog.sizeHint();
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const QSize avail = screen->availableGeometry().size();
         dialog.setMaximumSize(avail);
 #ifdef Q_OS_ANDROID
         dialog.resize(avail);
 #else
-        dialog.resize(std::min(680, avail.width()), std::min(560, avail.height()));
+        dialog.resize(std::min(std::max(680, hint.width()), avail.width()),
+                      std::min(std::max(560, hint.height()), avail.height()));
 #endif
     } else {
-        dialog.resize(680, 560);
+        dialog.resize(std::max(680, hint.width()), std::max(560, hint.height()));
     }
 
     dialog.exec();
