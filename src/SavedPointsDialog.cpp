@@ -77,12 +77,12 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
                            ? tr("Saved Points")
                            : tr("Saved Points — %1").arg(m_projectFilter));
 
-    m_table = new QTableWidget(0, 18, this);
+    m_table = new QTableWidget(0, 19, this);
     m_table->setHorizontalHeaderLabels({
             tr("Name"), tr("Project"), tr("Date/time (UTC)"), tr("Lat"), tr("Lon"), tr("Alt (m)"),
             tr("Method"), tr("Avg H SD (m)"), tr("Avg V SD (m)"),
             tr("H acc (m)"), tr("V acc (m)"), tr("GPS type"), tr("Sats used/view"),
-            tr("HDOP"), tr("PDOP"), tr("PPK"), tr("Duration (s)"), tr("Stopped")});
+            tr("HDOP"), tr("PDOP"), tr("PPK"), tr("PPK Quality"), tr("Duration (s)"), tr("Stopped")});
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -176,8 +176,8 @@ void SavedPointsDialog::reload() {
             r.name,
             r.project,
             displayTimestamp(r.timestampUtc),
-            QString::number(r.lat, 'f', 7),
-            QString::number(r.lon, 'f', 7),
+            QString::number(r.lat, 'f', 9),
+            QString::number(r.lon, 'f', 9),
             hasEllipsoidalAlt(r) ? tr("%1 (ellipsoidal)").arg(optionalText(displayAlt, 2)) : optionalText(displayAlt, 2),
             pointMethodDisplayName(r.method),
             optionalText(r.avgHStdM, 3),
@@ -189,6 +189,7 @@ void SavedPointsDialog::reload() {
             optionalText(r.hdop, 2),
             optionalText(r.pdop, 2),
             ppkName,
+            r.ppkQuality,
             r.collectElapsedS ? QStringLiteral("%1/%2").arg(*r.collectElapsedS).arg(r.collectMaxS.value_or(0))
                               : QString(),
             stopReasonDisplayName(r.stopReason),

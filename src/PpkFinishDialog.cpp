@@ -94,7 +94,7 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
     form->addRow(tr("Point:"), new QLabel(record.name, this));
     form->addRow(tr("Method:"), new QLabel(pointMethodDisplayName(record.method), this));
     form->addRow(tr("Coordinates:"),
-                 new QLabel(QStringLiteral("%1, %2").arg(record.lat, 0, 'f', 7).arg(record.lon, 0, 'f', 7), this));
+                 new QLabel(QStringLiteral("%1, %2").arg(record.lat, 0, 'f', 9).arg(record.lon, 0, 'f', 9), this));
     if (record.alt) {
         form->addRow(tr("Altitude:"), new QLabel((hasEllipsoidalAlt(record) ? tr("%1 m (ellipsoidal)") : tr("%1 m"))
                                                             .arg(*record.alt, 0, 'f', 2), this));

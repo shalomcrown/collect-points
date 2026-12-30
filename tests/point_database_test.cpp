@@ -332,6 +332,14 @@ TEST(PointDatabaseCsvTest, ShowsWhichHeightsAreEllipsoidal) {
     record.undulationM = 18.0;
     EXPECT_FALSE(hasEllipsoidalAlt(record));
     EXPECT_EQ(lastCells(record), QStringLiteral("18.000,msl"));
+
+    // Older non-u-blox points without a saved undulation still have an MSL height.
+    PointRecord legacy = sampleRecord(QStringLiteral("PT-002"), QStringLiteral("2026-12-29T18:52:01Z"));
+    legacy.method = PointMethod::LocalAveraging;
+    legacy.gpsType = QStringLiteral("Septentrio (SBF)");
+    legacy.alt = 27.46;
+    EXPECT_FALSE(hasEllipsoidalAlt(legacy));
+    EXPECT_EQ(lastCells(legacy), QStringLiteral(",msl"));
 }
 
 //================================================================================
@@ -373,8 +381,8 @@ TEST(PointDatabaseCsvTest, RowUsesFixedPrecisionAndEmptyCellsForUnknown) {
     EXPECT_EQ(cells[1], QStringLiteral("Site A"));
     EXPECT_EQ(cells[2], QStringLiteral("PT-001"));
     EXPECT_EQ(cells[4], QStringLiteral("map"));
-    EXPECT_EQ(cells[5], QStringLiteral("32.0853000"));
-    EXPECT_EQ(cells[6], QStringLiteral("34.7818000"));
+    EXPECT_EQ(cells[5], QStringLiteral("32.085300000"));
+    EXPECT_EQ(cells[6], QStringLiteral("34.781800000"));
     EXPECT_EQ(cells[7], QStringLiteral("45.25"));   // alt
     EXPECT_EQ(cells[12], QStringLiteral("1.50"));   // h acc
     EXPECT_EQ(cells[15], QStringLiteral(""));       // sats used unknown

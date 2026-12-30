@@ -1,5 +1,6 @@
 #include "GnssProtocol.h"
 #include "PointDatabase.h"
+#include "PpkProcessDialog.h"
 #include "RtkBaseDialog.h"
 #include "SavedPointsDialog.h"
 #include "SerialGpsReader.h"
@@ -7,6 +8,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
+#include <QFile>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTcpServer>
@@ -312,6 +314,58 @@ TEST(SavedPointsDialogTest, RtkBaseButtonNeedsExactlyOneSelectedPoint) {
     EXPECT_TRUE(button->isEnabled());
     table->selectAll();
     EXPECT_FALSE(button->isEnabled());
+}
+
+//================================================================================
+TEST(SavedPointsDialogTest, ShowsNineDecimalPlacesForLatAndLon) {
+    QTemporaryDir dir;
+    PointDatabase database;
+    ASSERT_TRUE(database.open(dir.filePath(QStringLiteral("points.db"))));
+    PointRecord record;
+    record.name = QStringLiteral("PT-9");
+    record.timestampUtc = QStringLiteral("2026-12-30T09:00:00Z");
+    record.lat = 32.123456789;
+    record.lon = 34.987654321;
+    record.ppkQuality = QStringLiteral("FIX");
+    ASSERT_TRUE(database.insert(record).has_value());
+
+    SavedPointsDialog dialog(database);
+    auto* table = dialog.findChild<QTableWidget*>();
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_EQ(table->item(0, 3)->text(), QStringLiteral("32.123456789"));
+    EXPECT_EQ(table->item(0, 4)->text(), QStringLiteral("34.987654321"));
+    EXPECT_EQ(table->item(0, 16)->text(), QStringLiteral("FIX"));
+}
+
+//================================================================================
+TEST(PpkProcessDialogTest, ShowsNineDecimalPlacesForPpkLatAndLon) {
+    QTemporaryDir dir;
+    PointDatabase database;
+    ASSERT_TRUE(database.open(dir.filePath(QStringLiteral("points.db"))));
+    const QString rawPath = dir.filePath(QStringLiteral("raw.ubx"));
+    QFile rawFile(rawPath);
+    ASSERT_TRUE(rawFile.open(QIODevice::WriteOnly));
+    rawFile.write("x");
+    rawFile.close();
+
+    PointRecord record;
+    record.name = QStringLiteral("PT-PPK");
+    record.timestampUtc = QStringLiteral("2026-12-30T09:00:00Z");
+    record.lat = 32.0;
+    record.lon = 34.0;
+    record.ppkFile = rawPath;
+    record.ppkLat = 32.123456789;
+    record.ppkLon = 34.987654321;
+    record.ppkQuality = QStringLiteral("FIX");
+    ASSERT_TRUE(database.insert(record).has_value());
+
+    PpkProcessDialog dialog(database, QString());
+    auto* table = dialog.findChild<QTableWidget*>();
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_EQ(table->item(0, 6)->text(), QStringLiteral("32.123456789"));
+    EXPECT_EQ(table->item(0, 7)->text(), QStringLiteral("34.987654321"));
 }
 
 //================================================================================

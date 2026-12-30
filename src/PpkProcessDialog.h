@@ -35,6 +35,9 @@ public:
 
     bool resultsApplied() const { return m_resultsApplied; }
 
+protected:
+    void done(int r) override;
+
 private:
     void populateProjects(const QString& activeProject);
     void reloadPoints();

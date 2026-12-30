@@ -614,10 +614,10 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
             "undulation_m,alt_type");
 
     for (const PointRecord& r : records) {
-        QString altType;  // empty when unknown
+        QString altType;  // empty when there is no height
         if (hasEllipsoidalAlt(r)) {
             altType = QStringLiteral("ellipsoidal");
-        } else if (r.alt && r.undulationM) {
+        } else if (r.alt) {
             altType = QStringLiteral("msl");
         }
         QStringList cells;
@@ -626,11 +626,11 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
               << csvEscape(r.name)
               << csvEscape(r.timestampUtc)
               << pointMethodToString(r.method)
-              << csvNumber(r.lat, 7)
-              << csvNumber(r.lon, 7)
+              << csvNumber(r.lat, 9)
+              << csvNumber(r.lon, 9)
               << csvNumber(r.alt, 2)
-              << csvNumber(r.gpsLat, 7)
-              << csvNumber(r.gpsLon, 7)
+              << csvNumber(r.gpsLat, 9)
+              << csvNumber(r.gpsLon, 9)
               << csvNumber(r.gpsAlt, 2)
               << csvNumber(r.distanceM, 2)
               << csvNumber(r.hAccM, 2)
@@ -643,8 +643,8 @@ QString PointDatabase::toCsv(const QList<PointRecord>& records) {
               << csvNumber(r.avgHStdM, 3)
               << csvNumber(r.avgVStdM, 3)
               << csvEscape(r.ppkFile)
-              << csvNumber(r.ppkLat, 8)
-              << csvNumber(r.ppkLon, 8)
+              << csvNumber(r.ppkLat, 9)
+              << csvNumber(r.ppkLon, 9)
               << csvNumber(r.ppkAlt, 3)
               << csvEscape(r.ppkQuality)
               << csvNumber(r.ppkHStdM, 4)

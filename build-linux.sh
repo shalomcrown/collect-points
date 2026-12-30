@@ -27,3 +27,5 @@ rm -f "$ROOT/dist"/point-collector-*-Linux.deb
 cp -f "$DEB_SRC" "$ROOT/dist/"
 echo "DEB package:"
 echo "  ${DEB_SRC##*/}"
+
+"$ROOT/scripts/upload-nexus.sh" "$ROOT/dist/${DEB_SRC##*/}"

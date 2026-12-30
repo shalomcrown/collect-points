@@ -40,6 +40,8 @@ enum Columns {
     ColTimestamp,
     ColRawFile,
     ColQuality,
+    ColPpkLat,
+    ColPpkLon,
     ColHStd,
     ColVStd,
     ColRatio,
@@ -86,6 +88,8 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
             tr("Timestamp (UTC)"),
             tr("Raw File"),
             tr("PPK Quality"),
+            tr("PPK Lat"),
+            tr("PPK Lon"),
             tr("H SD (m)"),
             tr("V SD (m)"),
             tr("AR Ratio"),
@@ -157,11 +161,11 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     m_overrideBasePosCheck = new QCheckBox(tr("Override base position:"), localPage);
     m_baseLatSpin = new QDoubleSpinBox(localPage);
     m_baseLatSpin->setRange(-90.0, 90.0);
-    m_baseLatSpin->setDecimals(8);
+    m_baseLatSpin->setDecimals(9);
     m_baseLatSpin->setPrefix(tr("Lat "));
     m_baseLonSpin = new QDoubleSpinBox(localPage);
     m_baseLonSpin->setRange(-180.0, 180.0);
-    m_baseLonSpin->setDecimals(8);
+    m_baseLonSpin->setDecimals(9);
     m_baseLonSpin->setPrefix(tr("Lon "));
     m_baseAltSpin = new QDoubleSpinBox(localPage);
     m_baseAltSpin->setRange(-1000.0, 10000.0);
@@ -365,6 +369,10 @@ void PpkProcessDialog::reloadPoints() {
         m_table->setItem(row, ColTimestamp, new QTableWidgetItem(r.timestampUtc));
         m_table->setItem(row, ColRawFile, new QTableWidgetItem(QFileInfo(r.ppkFile).fileName()));
         m_table->setItem(row, ColQuality, new QTableWidgetItem(r.ppkQuality));
+        m_table->setItem(row, ColPpkLat,
+                         new QTableWidgetItem(r.ppkLat ? QString::number(*r.ppkLat, 'f', 9) : QString()));
+        m_table->setItem(row, ColPpkLon,
+                         new QTableWidgetItem(r.ppkLon ? QString::number(*r.ppkLon, 'f', 9) : QString()));
         m_table->setItem(row, ColHStd,
                          new QTableWidgetItem(r.ppkHStdM ? QString::number(*r.ppkHStdM, 'f', 4) : QString()));
         m_table->setItem(row, ColVStd,
@@ -614,6 +622,8 @@ void PpkProcessDialog::onPointProcessed(int row, const PpkPointResult& result) {
     if (result.ok) {
         m_results.insert(id, result);
         m_table->item(row, ColQuality)->setText(result.quality);
+        m_table->item(row, ColPpkLat)->setText(QString::number(result.lat, 'f', 9));
+        m_table->item(row, ColPpkLon)->setText(QString::number(result.lon, 'f', 9));
         m_table->item(row, ColHStd)->setText(QString::number(result.hStdM, 'f', 4));
         m_table->item(row, ColVStd)->setText(QString::number(result.vStdM, 'f', 4));
         m_table->item(row, ColRatio)->setText(QString::number(result.arRatio, 'f', 1));
@@ -666,6 +676,25 @@ void PpkProcessDialog::applyResults() {
         QMessageBox::warning(this, tr("Save PPK Results"),
                              tr("Could not save PPK results:\n%1").arg(lastError));
     }
+}
+
+//================================================================================
+void PpkProcessDialog::done(int r) {
+    if (m_applyButton && m_applyButton->isEnabled()) {
+        const auto answer = QMessageBox::question(
+                this,
+                tr("Unapplied PPK Results"),
+                tr("PPK results have not been saved to the database yet.\n\nSave them before closing?"),
+                QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+                QMessageBox::Save);
+        if (answer == QMessageBox::Cancel) {
+            return;
+        }
+        if (answer == QMessageBox::Save) {
+            applyResults();
+        }
+    }
+    QDialog::done(r);
 }
 
 //================================================================================
