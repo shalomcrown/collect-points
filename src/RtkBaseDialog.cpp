@@ -17,9 +17,11 @@ constexpr double kNoHeight = -1000.0;
 }  // namespace
 
 //================================================================================
-BasePosition basePositionFor(const PointRecord& record, std::optional<double> undulationM) {
+BasePosition basePositionFor(const PointRecord& record, std::optional<double> undulationM, bool allowPpkFloat) {
     BasePosition position;
-    if (record.ppkLat && record.ppkLon && record.ppkAlt && record.ppkQuality == QStringLiteral("FIX")) {
+    const bool usablePpk = record.ppkQuality == QStringLiteral("FIX") ||
+                           (allowPpkFloat && record.ppkQuality == QStringLiteral("FLOAT"));
+    if (record.ppkLat && record.ppkLon && record.ppkAlt && usablePpk) {
         position.latDeg = *record.ppkLat;
         position.lonDeg = *record.ppkLon;
         position.ellipsoidalHeightM = record.ppkAlt;
@@ -47,15 +49,34 @@ BasePosition basePositionFor(const PointRecord& record, std::optional<double> un
 RtkBaseDialog::RtkBaseDialog(const PointRecord& record, GnssProtocol protocol, std::optional<double> undulationM,
                              const QString& currentPort, QWidget* parent)
     : QDialog(parent),
+      m_record(record),
       m_protocol(protocol),
       m_undulationM(undulationM),
       m_position(basePositionFor(record, undulationM)) {
     setWindowTitle(tr("Set as RTK Base"));
 
-    auto* source = new QLabel(m_position.fromPpk ? tr("PPK result (FIX)") : tr("Saved position"), this);
-    auto* coordinates = new QLabel(QStringLiteral("%1, %2")
-                                           .arg(m_position.latDeg, 0, 'f', 9)
-                                           .arg(m_position.lonDeg, 0, 'f', 9), this);
+    const bool hasPpkFloat = record.ppkLat && record.ppkLon && record.ppkAlt &&
+                             record.ppkQuality == QStringLiteral("FLOAT");
+    QWidget* sourceWidget = nullptr;
+    if (hasPpkFloat) {
+        m_sourceCombo = new QComboBox(this);
+        m_sourceCombo->setObjectName(QStringLiteral("sourceCombo"));
+        m_sourceCombo->addItem(tr("Saved position"), false);
+        QString floatLabel = tr("PPK result (FLOAT)");
+        if (record.ppkHStdM && record.ppkVStdM) {
+            floatLabel = tr("PPK result (FLOAT — H %1 m, V %2 m)")
+                                 .arg(*record.ppkHStdM, 0, 'f', 3)
+                                 .arg(*record.ppkVStdM, 0, 'f', 3);
+        }
+        m_sourceCombo->addItem(floatLabel, true);
+        sourceWidget = m_sourceCombo;
+    } else {
+        sourceWidget = new QLabel(m_position.fromPpk ? tr("PPK result (FIX)") : tr("Saved position"), this);
+    }
+
+    m_coordinatesLabel = new QLabel(QStringLiteral("%1, %2")
+                                            .arg(m_position.latDeg, 0, 'f', 9)
+                                            .arg(m_position.lonDeg, 0, 'f', 9), this);
 
     m_heightSpin = new QDoubleSpinBox(this);
     m_heightSpin->setObjectName(QStringLiteral("heightSpin"));
@@ -96,8 +117,8 @@ RtkBaseDialog::RtkBaseDialog(const PointRecord& record, GnssProtocol protocol, s
 
     auto* form = new QFormLayout;
     form->addRow(tr("Point:"), new QLabel(record.name, this));
-    form->addRow(tr("Source:"), source);
-    form->addRow(tr("Position:"), coordinates);
+    form->addRow(tr("Source:"), sourceWidget);
+    form->addRow(tr("Position:"), m_coordinatesLabel);
     form->addRow(tr("Ellipsoidal height:"), m_heightSpin);
     form->addRow(tr("Corrections:"), m_correctionsCombo);
     form->addRow(tr("Send on port:"), m_portCombo);
@@ -118,9 +139,23 @@ RtkBaseDialog::RtkBaseDialog(const PointRecord& record, GnssProtocol protocol, s
     layout->addWidget(m_hintLabel);
     layout->addWidget(buttons);
 
+    if (m_sourceCombo) {
+        connect(m_sourceCombo, &QComboBox::currentIndexChanged, this, &RtkBaseDialog::applyPositionSource);
+    }
     connect(m_heightSpin, &QDoubleSpinBox::valueChanged, this, &RtkBaseDialog::updateState);
     connect(m_correctionsCombo, &QComboBox::currentIndexChanged, this, &RtkBaseDialog::updateState);
     connect(m_portCombo, &QComboBox::currentIndexChanged, this, &RtkBaseDialog::updateState);
+    updateState();
+}
+
+//================================================================================
+void RtkBaseDialog::applyPositionSource() {
+    const bool useFloat = m_sourceCombo && m_sourceCombo->currentData().toBool();
+    m_position = basePositionFor(m_record, m_undulationM, useFloat);
+    m_coordinatesLabel->setText(QStringLiteral("%1, %2")
+                                        .arg(m_position.latDeg, 0, 'f', 9)
+                                        .arg(m_position.lonDeg, 0, 'f', 9));
+    m_heightSpin->setValue(m_position.ellipsoidalHeightM.value_or(kNoHeight));
     updateState();
 }
 
@@ -146,6 +181,10 @@ void RtkBaseDialog::updateState() {
     m_applyButton->setEnabled(hasHeight && !GnssCmd::baseStationCommands(m_protocol, settings()).empty());
 
     QString hint = tr("The antenna must stay on this point. Any error in its position moves every rover position.");
+    if (m_sourceCombo && m_sourceCombo->currentData().toBool()) {
+        hint = tr("Using a PPK FLOAT solution (ambiguities were not fixed). Check the H/V SD before relying on it. ")
+               + hint;
+    }
     if (m_protocol == GnssProtocol::NovatelBinary && !m_undulationM) {
         hint = tr("Wait for the receiver to get a position fix. It is needed to convert the height.");
     } else if (!hasHeight) {

@@ -266,6 +266,38 @@ TEST(BasePositionTest, PrefersOnlyFixedPpkResults) {
     p = basePositionFor(record, 18.0);
     EXPECT_FALSE(p.fromPpk);
     EXPECT_DOUBLE_EQ(p.latDeg, 32.0);
+
+    p = basePositionFor(record, 18.0, true);
+    EXPECT_TRUE(p.fromPpk);
+    EXPECT_DOUBLE_EQ(p.latDeg, 32.5);
+    EXPECT_NEAR(p.ellipsoidalHeightM.value_or(0.0), 50.0, 1e-9);
+}
+
+//================================================================================
+TEST(RtkBaseDialogTest, AllowsOptingInToPpkFloatResult) {
+    PointRecord record;
+    record.name = QStringLiteral("PT-FLOAT");
+    record.method = PointMethod::LocalAveraging;
+    record.lat = 32.0;
+    record.lon = 34.0;
+    record.alt = 30.0;
+    record.ppkLat = 32.5;
+    record.ppkLon = 34.5;
+    record.ppkAlt = 50.0;
+    record.ppkQuality = QStringLiteral("FLOAT");
+    record.ppkHStdM = 0.04;
+    record.ppkVStdM = 0.08;
+
+    RtkBaseDialog dialog(record, GnssProtocol::Ubx, 18.0, {});
+    auto* source = dialog.findChild<QComboBox*>(QStringLiteral("sourceCombo"));
+    ASSERT_NE(source, nullptr);
+    EXPECT_DOUBLE_EQ(dialog.settings().latDeg, 32.0);
+    EXPECT_NEAR(dialog.settings().ellipsoidalHeightM, 48.0, 1e-9);
+
+    source->setCurrentIndex(1);
+    EXPECT_DOUBLE_EQ(dialog.settings().latDeg, 32.5);
+    EXPECT_DOUBLE_EQ(dialog.settings().lonDeg, 34.5);
+    EXPECT_NEAR(dialog.settings().ellipsoidalHeightM, 50.0, 1e-9);
 }
 
 //================================================================================

@@ -22,10 +22,11 @@ struct BasePosition {
 };
 
 //================================================================================
-// The best position a saved point offers for a base: a fixed PPK result, else the saved position.
-// Saved heights are above mean sea level, so they are converted with the undulation saved with the
-// point, or else the one the receiver reports now (undulationM).
-BasePosition basePositionFor(const PointRecord& record, std::optional<double> undulationM);
+// The best position a saved point offers for a base: a fixed PPK result (or FLOAT when
+// allowPpkFloat is true), else the saved position. Saved heights are above mean sea level, so they
+// are converted with the undulation saved with the point, or else the one the receiver reports now.
+BasePosition basePositionFor(const PointRecord& record, std::optional<double> undulationM,
+                             bool allowPpkFloat = false);
 
 //================================================================================
 // Asks how to set the connected receiver up as a static RTK base at a saved point.
@@ -39,11 +40,15 @@ public:
     BaseStationSettings settings() const;
 
 private:
+    void applyPositionSource();
     void updateState();
 
+    PointRecord m_record;
     GnssProtocol m_protocol;
     std::optional<double> m_undulationM;
     BasePosition m_position;
+    QComboBox* m_sourceCombo = nullptr;
+    QLabel* m_coordinatesLabel = nullptr;
     QDoubleSpinBox* m_heightSpin = nullptr;
     QComboBox* m_correctionsCombo = nullptr;
     QComboBox* m_portCombo = nullptr;
