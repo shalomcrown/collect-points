@@ -61,14 +61,14 @@ bool decompressFile(const QString& inPath, const QString& outPath, QString* erro
     std::lock_guard<std::mutex> lock(g_decoderMutex);
 
     FILE* in = openFile(inPath, "rb");
-    if (!in) {
+    if (in == nullptr) {
         if (error) {
             *error = QStringLiteral("Could not open %1").arg(inPath);
         }
         return false;
     }
     FILE* out = openFile(outPath, "wb");
-    if (!out) {
+    if (out == nullptr) {
         std::fclose(in);
         if (error) {
             *error = QStringLiteral("Could not create %1").arg(outPath);

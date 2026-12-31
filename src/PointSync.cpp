@@ -178,7 +178,7 @@ void PointSync::schedule() {
 
 //================================================================================
 void PointSync::syncNow() {
-    if (!m_auth.isSignedIn() || !m_database.isOpen()) {
+    if (m_auth.isSignedIn() == false || m_database.isOpen() == false) {
         return;
     }
     if (m_syncing) {
@@ -194,7 +194,7 @@ void PointSync::syncNow() {
     m_cursor = m_database.syncCursor(m_uid);
     setStatus(tr("Syncing…"));
     m_auth.withIdToken([this](const QString& token, const QString& error) {
-        if (!error.isEmpty()) {
+        if (error.isEmpty() == false) {
             finish(error);
             return;
         }
@@ -239,14 +239,14 @@ void PointSync::pull(const QJsonObject& startAfter) {
                                      QJsonObject{{QStringLiteral("fieldPath"), QStringLiteral("__name__")}}}}}},
             {QStringLiteral("limit"), kPageSize}};
     const QString since = m_database.syncCursor(m_uid);
-    if (!since.isEmpty()) {
+    if (since.isEmpty() == false) {
         query[QLatin1String("where")] = QJsonObject{
                 {QStringLiteral("fieldFilter"),
                  QJsonObject{{QStringLiteral("field"), QJsonObject{{QStringLiteral("fieldPath"), kUpdatedAt}}},
                              {QStringLiteral("op"), QStringLiteral("GREATER_THAN_OR_EQUAL")},
                              {QStringLiteral("value"), typed("timestampValue", cursorWithOverlap(since))}}}};
     }
-    if (!startAfter.isEmpty()) {
+    if (startAfter.isEmpty() == false) {
         query[QLatin1String("startAt")] = startAfter;
     }
 
@@ -311,7 +311,7 @@ void PointSync::pushNext() {
     }
     const Push push = m_pushes.takeFirst();
     // Deleted or replaced since the list was made; the next sync handles it.
-    if (push.pointId >= 0 && !m_database.claimForSync(push.pointId, m_uid)) {
+    if (push.pointId >= 0 && m_database.claimForSync(push.pointId, m_uid) == false) {
         pushNext();
         return;
     }

@@ -26,7 +26,7 @@ public:
 
     //================================================================================
     const FirebaseConfig& config() const { return m_config; }
-    bool isSignedIn() const { return !m_refreshToken.isEmpty(); }
+    bool isSignedIn() const { return m_refreshToken.isEmpty() == false; }
     QString uid() const { return m_uid; }
     QString email() const { return m_email; }
 

@@ -113,12 +113,12 @@ SavedPointsDialog::SavedPointsDialog(PointDatabase& database, const QString& pro
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
         const auto rows = m_table->selectionModel()->selectedRows();
-        m_deleteButton->setEnabled(!rows.isEmpty());
+        m_deleteButton->setEnabled(rows.isEmpty() == false);
         bool hasPpk = false;
         if (rows.size() == 1) {
             const int r = rows.first().row();
             if (r >= 0 && r < m_records.size()) {
-                hasPpk = !m_records[r].ppkFile.isEmpty() && QFileInfo::exists(m_records[r].ppkFile);
+                hasPpk = m_records[r].ppkFile.isEmpty() == false && QFileInfo::exists(m_records[r].ppkFile);
             }
         }
         m_ppkButton->setEnabled(hasPpk);
@@ -206,7 +206,7 @@ void SavedPointsDialog::reload() {
     m_deleteButton->setEnabled(false);
     m_ppkButton->setEnabled(false);
     m_rtkBaseButton->setEnabled(false);
-    m_exportButton->setEnabled(!m_records.isEmpty());
+    m_exportButton->setEnabled(m_records.isEmpty() == false);
 }
 
 //================================================================================
@@ -237,12 +237,12 @@ void SavedPointsDialog::setSelectedAsRtkBase() {
         return;
     }
     const QString title = tr("Set as RTK Base");
-    if (!m_baseBlockedReason.isEmpty()) {
+    if (m_baseBlockedReason.isEmpty() == false) {
         QMessageBox::information(this, title, m_baseBlockedReason);
         return;
     }
     const GnssProtocol protocol = m_baseReceiver ? m_baseReceiver->primaryProtocol() : GnssProtocol::None;
-    if (!m_baseReceiver || !m_baseReceiver->isRunning() ||
+    if (m_baseReceiver == nullptr || m_baseReceiver->isRunning() == false ||
         (protocol != GnssProtocol::Ubx && protocol != GnssProtocol::NovatelBinary && protocol != GnssProtocol::Sbf)) {
         QMessageBox::information(this, title, tr("Connect a u-blox, NovAtel or Septentrio receiver first "
                                                  "(Configure GPS). It must send its own binary messages, "
@@ -274,7 +274,7 @@ void SavedPointsDialog::setSelectedAsRtkBase() {
     }
 
     // The connection may have changed while the dialogs were open.
-    if (m_baseReceiver->primaryProtocol() != protocol || !m_baseReceiver->setBaseStation(settings)) {
+    if (m_baseReceiver->primaryProtocol() != protocol || m_baseReceiver->setBaseStation(settings) == false) {
         QMessageBox::warning(this, title, tr("Could not send the base station commands to the receiver."));
         return;
     }
@@ -316,7 +316,7 @@ void SavedPointsDialog::exportCsv() {
     const QString path = dir + QStringLiteral("/points-%1.csv")
                                        .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")));
     QFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+    if (file.open(QIODevice::WriteOnly) == false || file.write(bytes) != bytes.size()) {
         QMessageBox::warning(this, tr("Export"), tr("Could not write %1").arg(path));
         return;
     }
@@ -331,7 +331,7 @@ void SavedPointsDialog::exportCsv() {
     }
 
     QFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+    if (file.open(QIODevice::WriteOnly) == false || file.write(bytes) != bytes.size()) {
         QMessageBox::warning(this, tr("Export"), tr("Could not write %1").arg(path));
         return;
     }

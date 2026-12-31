@@ -30,7 +30,7 @@ constexpr int kExpiryMarginSeconds = 60;
 // Error code from a Firebase reply, or empty on success. "NETWORK" when there was no usable reply.
 QString replyError(QNetworkReply* reply, const QJsonObject& body) {
     const QString message = body.value(QLatin1String("error")).toObject().value(QLatin1String("message")).toString();
-    if (!message.isEmpty()) {
+    if (message.isEmpty() == false) {
         return message;
     }
     return reply->error() == QNetworkReply::NoError ? QString() : QStringLiteral("NETWORK");
@@ -149,7 +149,7 @@ void FirebaseAuth::authenticate(const QString& method, const QString& email, con
         const QString error = replyError(reply, body);
         const QString uid = body.value(QLatin1String("localId")).toString();
         const QString refreshToken = body.value(QLatin1String("refreshToken")).toString();
-        if (!error.isEmpty() || uid.isEmpty() || refreshToken.isEmpty()) {
+        if (error.isEmpty() == false || uid.isEmpty() || refreshToken.isEmpty()) {
             emit failed(errorText(error.isEmpty() ? QStringLiteral("NETWORK") : errorCode(error)));
             return;
         }
@@ -185,11 +185,11 @@ void FirebaseAuth::signOut() {
 
 //================================================================================
 void FirebaseAuth::withIdToken(TokenCallback callback) {
-    if (!isSignedIn()) {
+    if (isSignedIn() == false) {
         callback(QString(), tr("Not signed in."));
         return;
     }
-    if (!m_idToken.isEmpty() &&
+    if (m_idToken.isEmpty() == false &&
         QDateTime::currentDateTimeUtc().secsTo(m_idTokenExpiry) > kExpiryMarginSeconds) {
         callback(m_idToken, QString());
         return;
@@ -221,7 +221,7 @@ void FirebaseAuth::refreshIdToken() {
             signOut();
             return;
         }
-        if (!error.isEmpty() || idToken.isEmpty()) {
+        if (error.isEmpty() == false || idToken.isEmpty()) {
             finishTokenRequests(errorText(error.isEmpty() ? QStringLiteral("NETWORK") : error));
             return;
         }
@@ -229,7 +229,7 @@ void FirebaseAuth::refreshIdToken() {
         m_idTokenExpiry = QDateTime::currentDateTimeUtc().addSecs(
                 body.value(QLatin1String("expires_in")).toString().toInt());
         const QString newRefreshToken = body.value(QLatin1String("refresh_token")).toString();
-        if (!newRefreshToken.isEmpty() && newRefreshToken != m_refreshToken) {
+        if (newRefreshToken.isEmpty() == false && newRefreshToken != m_refreshToken) {
             m_refreshToken = newRefreshToken;
             saveSession();
         }
@@ -264,7 +264,7 @@ void FirebaseAuth::setSession(const QString& uid, const QString& email, const QS
 //================================================================================
 void FirebaseAuth::loadSession() {
     QFile file(m_sessionPath);
-    if (!file.open(QIODevice::ReadOnly)) {
+    if (file.open(QIODevice::ReadOnly) == false) {
         return;
     }
     const QJsonObject session = QJsonDocument::fromJson(file.readAll()).object();
@@ -285,7 +285,7 @@ void FirebaseAuth::saveSession() {
     }
     QDir().mkpath(QFileInfo(m_sessionPath).absolutePath());
     QSaveFile file(m_sessionPath);
-    if (!file.open(QIODevice::WriteOnly)) {
+    if (file.open(QIODevice::WriteOnly) == false) {
         qWarning("Could not save the Firebase session; you will need to sign in again next time.");
         return;
     }
@@ -295,7 +295,7 @@ void FirebaseAuth::saveSession() {
                                          {QStringLiteral("email"), m_email},
                                          {QStringLiteral("refreshToken"), m_refreshToken}})
                        .toJson(QJsonDocument::Compact));
-    if (!file.commit()) {
+    if (file.commit() == false) {
         qWarning("Could not save the Firebase session; you will need to sign in again next time.");
     }
 }

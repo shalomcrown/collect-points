@@ -156,7 +156,7 @@ MainWindow::MainWindow(QWidget* parent)
                 QMessageBox::Yes | QMessageBox::No,
                 QMessageBox::No);
         if (reply == QMessageBox::Yes) {
-            if (!m_serialGps.switchToRoverMode()) {
+            if (m_serialGps.switchToRoverMode() == false) {
                 QMessageBox::warning(
                         this,
                         QStringLiteral("Receiver Mode"),
@@ -180,7 +180,7 @@ MainWindow::MainWindow(QWidget* parent)
     // Deferred so the event loop is running when the Android permission dialog is answered.
     QTimer::singleShot(0, this, [this]() {
         QString dbError;
-        if (!m_points.open(PointDatabase::defaultPath(), &dbError)) {
+        if (m_points.open(PointDatabase::defaultPath(), &dbError) == false) {
             QMessageBox::critical(this, QStringLiteral("Saved Points"),
                                   QStringLiteral("Could not open the points database:\n%1").arg(dbError));
         }
@@ -433,7 +433,7 @@ void MainWindow::applyGpsConfig(const GpsConfig& config) {
     if (config.isExternal()) {
         const GeoCoord seedPos = m_lastGpsPosition.valid ? m_lastGpsPosition : m_map->center();
         m_serialGps.setApproximatePosition(seedPos.lat, seedPos.lon, std::isfinite(seedPos.alt) ? seedPos.alt : 0.0);
-        if (!m_serialGps.start(config)) {
+        if (m_serialGps.start(config) == false) {
             QMessageBox::warning(this, QStringLiteral("Configure GPS"), m_lastGpsStatus);
         }
     } else {
@@ -495,7 +495,7 @@ void MainWindow::addMapPointAtCenter() {
 
 //================================================================================
 void MainWindow::openMapPointDialog(double lat, double lon) {
-    if (!m_points.isOpen()) {
+    if (m_points.isOpen() == false) {
         QMessageBox::warning(this, QStringLiteral("Map Point"),
                              QStringLiteral("The points database is not open, so the point cannot be saved."));
         return;
@@ -531,7 +531,7 @@ void MainWindow::openMapPointDialog(double lat, double lon) {
             dialog.pointName(), dialog.method(), lat, lon, context.gps, QDateTime::currentDateTimeUtc(),
             m_activeProject);
     QString error;
-    if (!m_points.insert(record, &error)) {
+    if (m_points.insert(record, &error) == false) {
         QMessageBox::warning(this, QStringLiteral("Map Point"),
                              QStringLiteral("Could not save the point:\n%1").arg(error));
         return;
@@ -557,9 +557,11 @@ void MainWindow::startBackgroundCollection(const CollectionOptions& options) {
             this, &MainWindow::onCollectionCancelled, Qt::QueuedConnection);
     connect(m_collectionJob, &PointCollectionJob::aborted,
             this, &MainWindow::onCollectionAborted, Qt::QueuedConnection);
+    connect(m_collectionJob, &PointCollectionJob::spoofingPaused,
+            this, &MainWindow::onCollectionSpoofingPaused, Qt::QueuedConnection);
 
     QString error;
-    if (!m_collectionJob->start(&error)) {
+    if (m_collectionJob->start(&error) == false) {
         m_collectionJob->deleteLater();
         m_collectionJob = nullptr;
         QMessageBox::warning(this, QStringLiteral("GPS Collection"), error);
@@ -587,7 +589,7 @@ void MainWindow::onCollectionCompleted(const PointRecord& record, GnssProtocol p
     }
 
     QString error;
-    if (!m_points.insert(record, &error)) {
+    if (m_points.insert(record, &error) == false) {
         QMessageBox::warning(this, QStringLiteral("Map Point"),
                              QStringLiteral("Could not save the collected point:\n%1").arg(error));
         return;
@@ -625,8 +627,48 @@ void MainWindow::onCollectionAborted(const QString& reason) {
 }
 
 //================================================================================
+void MainWindow::onCollectionSpoofingPaused(const QString& reason) {
+    if (m_collectionJob == nullptr || m_collectionJob->isActive() == false) {
+        return;
+    }
+
+    const CollectionOptions opts = m_collectionJob->options();
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(tr("GNSS Spoofing Detected"));
+    box.setText(tr("GNSS spoofing was detected during averaging:\n\n%1\n\n"
+                   "Averaging is paused. What would you like to do with the data collected so far?")
+                        .arg(reason));
+
+    QPushButton* trimAndKeepButton = nullptr;
+    if (opts.averaging == AveragingMode::Local && opts.spoofingMarginSeconds > 0) {
+        const QString marginText = (opts.spoofingMarginSeconds % 60 == 0)
+                ? tr("%1 min").arg(opts.spoofingMarginSeconds / 60)
+                : tr("%1 s").arg(opts.spoofingMarginSeconds);
+        trimAndKeepButton = box.addButton(tr("Save (remove last %1)").arg(marginText), QMessageBox::AcceptRole);
+    }
+    QPushButton* keepAllButton = box.addButton(tr("Save all data"), QMessageBox::ActionRole);
+    QPushButton* discardButton = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(trimAndKeepButton ? trimAndKeepButton : keepAllButton);
+    box.exec();
+
+    if (m_collectionJob == nullptr || m_collectionJob->isActive() == false) {
+        return;
+    }
+    if (box.clickedButton() == trimAndKeepButton) {
+        m_collectionJob->keepAndFinish(true);
+    } else if (box.clickedButton() == keepAllButton) {
+        m_collectionJob->keepAndFinish(false);
+    } else if (box.clickedButton() == discardButton) {
+        m_collectionJob->cancel();
+    } else {
+        m_collectionJob->cancel();
+    }
+}
+
+//================================================================================
 void MainWindow::openSavedPoints() {
-    if (!m_points.isOpen()) {
+    if (m_points.isOpen() == false) {
         QMessageBox::warning(this, QStringLiteral("Saved Points"),
                              QStringLiteral("The points database is not open."));
         return;
@@ -642,7 +684,7 @@ void MainWindow::openSavedPoints() {
 
 //================================================================================
 void MainWindow::openPpkProcessDialog() {
-    if (!m_points.isOpen()) {
+    if (m_points.isOpen() == false) {
         QMessageBox::warning(this, QStringLiteral("Process PPK"),
                              QStringLiteral("The points database is not open."));
         return;
@@ -656,7 +698,7 @@ void MainWindow::openPpkProcessDialog() {
 
 //================================================================================
 void MainWindow::openProjectDialog() {
-    if (!m_points.isOpen()) {
+    if (m_points.isOpen() == false) {
         QMessageBox::warning(this, QStringLiteral("Open Project"),
                              QStringLiteral("The points database is not open."));
         return;
@@ -714,7 +756,7 @@ void MainWindow::onGpsPosition(double lat, double lon, double altitudeMsl, doubl
     if (m_collectionJob && m_collectionJob->isActive()) {
         m_collectionJob->onPositionUpdate(lat, lon, altitudeMsl, currentGpsSnapshot());
     }
-    if (!m_centeredOnFirstGpsFix) {
+    if (m_centeredOnFirstGpsFix == false) {
         m_centeredOnFirstGpsFix = true;
         m_map->setCenter(lat, lon);
         m_map->setZoom(Geo::kDefaultZoom);

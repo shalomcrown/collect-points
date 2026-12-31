@@ -92,7 +92,7 @@ QByteArray AgpsUploader::buildUbxMgaIniPosLlh(double latDeg, double lonDeg, doub
 //================================================================================
 void AgpsUploader::upload(SerialGpsReader* reader, const QString& assistNowToken,
                           double latDeg, double lonDeg, double altMeters) {
-    if (!reader || !reader->isRunning()) {
+    if (reader == nullptr || reader->isRunning() == false) {
         emit finished(false, tr("External serial GPS is not connected."));
         return;
     }
@@ -121,7 +121,7 @@ void AgpsUploader::upload(SerialGpsReader* reader, const QString& assistNowToken
     QNetworkReply* reply = m_network.get(QNetworkRequest(url));
     connect(reply, &QNetworkReply::finished, this, [this, reply, reader, seed]() {
         reply->deleteLater();
-        if (!reader || !reader->isRunning()) {
+        if (reader == nullptr || reader->isRunning() == false) {
             emit finished(false, tr("External serial GPS disconnected during A-GPS download."));
             return;
         }

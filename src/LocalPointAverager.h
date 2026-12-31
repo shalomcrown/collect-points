@@ -21,6 +21,8 @@ public:
     explicit LocalPointAverager(const LocalAveragerConfig& config = {});
 
     void addFix(double latDeg, double lonDeg, double altMeters, double elapsedSeconds);
+    // Drops samples from the last windowSeconds (relative to the latest sample) and returns how many were removed.
+    int removeRecentSamples(double windowSeconds);
 
     //================================================================================
     int sampleCount() const { return static_cast<int>(m_samples.size()); }
@@ -37,8 +39,14 @@ public:
     bool isComplete(double elapsedSeconds) const;
 
 private:
+    struct Sample {
+        EcefCoord ecef;
+        double elapsedSeconds = 0.0;
+        bool hasAlt = false;
+    };
+
     LocalAveragerConfig m_config;
-    std::vector<EcefCoord> m_samples;
+    std::vector<Sample> m_samples;
     EcefCoord m_sum;
     bool m_hasAltitude = false;
     double m_firstElapsed = 0.0;

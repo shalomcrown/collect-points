@@ -30,6 +30,8 @@ struct CollectionOptions {
     double minDeviationMeters = 0.05;
     int stabilityWindowSeconds = 60;
     bool keepStaticMode = false;
+    bool autoContinueAfterSpoofing = true;
+    int spoofingMarginSeconds = 300;  // data to trim before spoofing and cooldown after spoofing ends
 };
 
 //================================================================================
@@ -67,10 +69,20 @@ public:
     void onSpoofingDetected(const QString& reason);
 
     void finishNow();
+    void keepAndFinish(bool trimRecent);
     void cancel();
 
     //================================================================================
     bool isActive() const { return m_active; }
+
+    //================================================================================
+    bool isSpoofingPaused() const { return m_spoofingPaused; }
+
+    //================================================================================
+    int localSampleCount() const { return m_localAverager.sampleCount(); }
+
+    //================================================================================
+    const CollectionOptions& options() const { return m_options; }
 
     //================================================================================
     GnssProtocol ppkProtocol() const { return m_ppkProtocol; }
@@ -80,8 +92,10 @@ signals:
     void completed(const PointRecord& record, GnssProtocol ppkProtocol);
     void cancelled();
     void aborted(const QString& reason);
+    void spoofingPaused(const QString& reason);
 
 private:
+    double activeElapsedSeconds(double wallSeconds) const;
     void onTick();
     void sendSerialCommands(const std::vector<std::vector<std::uint8_t>>& commands);
     void startSeptentrioPpk(const QString& port);
@@ -99,6 +113,11 @@ private:
     QTimer* m_tickTimer = nullptr;
     QElapsedTimer m_elapsed;
     bool m_active = false;
+    bool m_spoofingPaused = false;
+    bool m_waitingUserSpoofingDecision = false;
+    double m_pausedDurationSec = 0.0;
+    double m_pauseStartedSec = 0.0;
+    double m_lastSpoofingSec = 0.0;
 
     GnssProtocol m_deviceProtocol = GnssProtocol::None;
     GnssProtocol m_ppkProtocol = GnssProtocol::None;

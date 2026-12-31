@@ -178,16 +178,16 @@ void RtkBaseDialog::updateState() {
     m_portCombo->setEnabled(corrections != RtkCorrections::None && m_protocol != GnssProtocol::Ubx);
 
     const bool hasHeight = m_heightSpin->value() > kNoHeight;
-    m_applyButton->setEnabled(hasHeight && !GnssCmd::baseStationCommands(m_protocol, settings()).empty());
+    m_applyButton->setEnabled(hasHeight && GnssCmd::baseStationCommands(m_protocol, settings()).empty() == false);
 
     QString hint = tr("The antenna must stay on this point. Any error in its position moves every rover position.");
     if (m_sourceCombo && m_sourceCombo->currentData().toBool()) {
         hint = tr("Using a PPK FLOAT solution (ambiguities were not fixed). Check the H/V SD before relying on it. ")
                + hint;
     }
-    if (m_protocol == GnssProtocol::NovatelBinary && !m_undulationM) {
+    if (m_protocol == GnssProtocol::NovatelBinary && m_undulationM.has_value() == false) {
         hint = tr("Wait for the receiver to get a position fix. It is needed to convert the height.");
-    } else if (!hasHeight) {
+    } else if (hasHeight == false) {
         hint = tr("This point has no height that can be converted yet. Enter the height above the WGS84 ellipsoid, "
                   "not above sea level.");
     } else if (m_protocol == GnssProtocol::NovatelBinary && corrections == RtkCorrections::Rtcm3) {

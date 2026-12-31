@@ -107,7 +107,7 @@ TileSourceDialog::TileSourceDialog(
     connect(buttons, &QDialogButtonBox::accepted, this, [this]() {
         const int row = m_list->currentRow();
         if (row >= 0 && row < m_sources.size()) {
-            if (!m_sources[row].builtin) {
+            if (m_sources[row].builtin == false) {
                 saveCurrentSource();
             }
             m_selectedId = m_sources[row].id;
@@ -176,13 +176,13 @@ void TileSourceDialog::loadEditorForRow(int row) {
     m_maxZoomSpin->setValue(src.maxZoom);
     m_attributionEdit->setText(src.attribution);
 
-    const bool editable = !src.builtin;
-    m_nameEdit->setReadOnly(!editable);
+    const bool editable = src.builtin == false;
+    m_nameEdit->setReadOnly(editable == false);
     m_typeCombo->setEnabled(editable);
-    m_urlEdit->setReadOnly(!editable);
+    m_urlEdit->setReadOnly(editable == false);
     m_minZoomSpin->setEnabled(editable);
     m_maxZoomSpin->setEnabled(editable);
-    m_attributionEdit->setReadOnly(!editable);
+    m_attributionEdit->setReadOnly(editable == false);
     m_saveBtn->setEnabled(editable);
     m_removeBtn->setEnabled(editable);
     updateWcsFieldsEnabled();
@@ -191,7 +191,7 @@ void TileSourceDialog::loadEditorForRow(int row) {
 //================================================================================
 void TileSourceDialog::updateWcsFieldsEnabled() {
     const int row = m_list->currentRow();
-    const bool editable = row >= 0 && row < m_sources.size() && !m_sources[row].builtin;
+    const bool editable = row >= 0 && row < m_sources.size() && m_sources[row].builtin == false;
     const bool isWcs = m_typeCombo->currentData().toInt() == static_cast<int>(TileSourceType::Wcs);
     m_coverageEdit->setEnabled(editable && isWcs);
     m_wcsVersionEdit->setEnabled(editable && isWcs);

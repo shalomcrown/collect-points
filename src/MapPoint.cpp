@@ -18,7 +18,7 @@ constexpr double kPoorAccuracyMeters = 3.0;
 
 //================================================================================
 double proximityLimitMeters(std::optional<double> hAccM) {
-    if (!hAccM || *hAccM <= 0.0) {
+    if (hAccM.has_value() == false || *hAccM <= 0.0) {
         return kMaxProximityMeters;
     }
     return std::min(kMaxProximityMeters, std::max(2.0 * *hAccM, kMinProximityMeters));
@@ -60,7 +60,7 @@ PointRecord makePointRecord(const QString& name, PointMethod method, double mapL
 
 //================================================================================
 bool hasEllipsoidalAlt(const PointRecord& record) {
-    return record.method == PointMethod::DeviceAveraging && record.alt && !record.undulationM &&
+    return record.method == PointMethod::DeviceAveraging && record.alt && record.undulationM.has_value() == false &&
            record.gpsType.contains(QStringLiteral("u-blox"), Qt::CaseInsensitive);
 }
 
@@ -151,7 +151,7 @@ std::optional<int> parseDurationSeconds(const QString& text) {
     }
 
     auto toCheckedInt = [](double seconds) -> std::optional<int> {
-        if (!std::isfinite(seconds) || seconds < 0.0 ||
+        if (std::isfinite(seconds) == false || seconds < 0.0 ||
             seconds > static_cast<double>(std::numeric_limits<int>::max())) {
             return std::nullopt;
         }
@@ -169,12 +169,12 @@ std::optional<int> parseDurationSeconds(const QString& text) {
         values.reserve(parts.size());
         for (const QString& rawPart : parts) {
             const QString part = rawPart.trimmed();
-            if (!kDigits.match(part).hasMatch()) {
+            if (kDigits.match(part).hasMatch() == false) {
                 return std::nullopt;
             }
             bool ok = false;
             const double v = part.toDouble(&ok);
-            if (!ok) {
+            if (ok == false) {
                 return std::nullopt;
             }
             values.append(v);
@@ -195,7 +195,7 @@ std::optional<int> parseDurationSeconds(const QString& text) {
     if (kPlainNumber.match(trimmed).hasMatch()) {
         bool ok = false;
         const double seconds = trimmed.toDouble(&ok);
-        if (!ok) {
+        if (ok == false) {
             return std::nullopt;
         }
         return toCheckedInt(seconds);
@@ -216,12 +216,12 @@ std::optional<int> parseDurationSeconds(const QString& text) {
         }
         const QRegularExpressionMatch match = kUnitToken.match(trimmed, pos, QRegularExpression::NormalMatch,
                                                                QRegularExpression::AnchorAtOffsetMatchOption);
-        if (!match.hasMatch()) {
+        if (match.hasMatch() == false) {
             return std::nullopt;
         }
         bool ok = false;
         const double value = match.captured(1).toDouble(&ok);
-        if (!ok) {
+        if (ok == false) {
             return std::nullopt;
         }
         const QChar unit = match.captured(2).at(0).toLower();

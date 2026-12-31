@@ -19,11 +19,48 @@ void LocalPointAverager::addFix(double latDeg, double lonDeg, double altMeters, 
     if (m_samples.empty()) {
         m_firstElapsed = elapsedSeconds;
     }
-    m_samples.push_back(p);
+    m_samples.push_back(Sample{p, elapsedSeconds, finiteAlt});
     m_sum.x += p.x;
     m_sum.y += p.y;
     m_sum.z += p.z;
     m_lastElapsed = elapsedSeconds;
+}
+
+//================================================================================
+int LocalPointAverager::removeRecentSamples(double windowSeconds) {
+    if (m_samples.empty() || windowSeconds <= 0.0) {
+        return 0;
+    }
+    const double cutoff = m_lastElapsed - windowSeconds;
+    const std::size_t before = m_samples.size();
+    std::erase_if(m_samples, [cutoff](const Sample& s) {
+        return s.elapsedSeconds >= cutoff;
+    });
+    const int removed = static_cast<int>(before - m_samples.size());
+    if (removed == 0) {
+        return 0;
+    }
+    m_sum = EcefCoord{};
+    m_hasAltitude = false;
+    m_firstElapsed = 0.0;
+    m_lastElapsed = 0.0;
+    for (const Sample& s : m_samples) {
+        if (m_sum.x == 0.0 && m_sum.y == 0.0 && m_sum.z == 0.0) {
+            m_firstElapsed = s.elapsedSeconds;
+        }
+        m_sum.x += s.ecef.x;
+        m_sum.y += s.ecef.y;
+        m_sum.z += s.ecef.z;
+        if (s.hasAlt) {
+            m_hasAltitude = true;
+        }
+        m_lastElapsed = s.elapsedSeconds;
+    }
+    if (m_samples.empty() == false) {
+        m_firstElapsed = m_samples.front().elapsedSeconds;
+        m_lastElapsed = m_samples.back().elapsedSeconds;
+    }
+    return removed;
 }
 
 //================================================================================
@@ -33,7 +70,7 @@ GeoCoord LocalPointAverager::meanGeodetic() const {
     }
     const double n = static_cast<double>(m_samples.size());
     GeoCoord g = Geo::ecefToGeodetic(m_sum.x / n, m_sum.y / n, m_sum.z / n);
-    if (!m_hasAltitude) {
+    if (m_hasAltitude == false) {
         g.alt = std::numeric_limits<double>::quiet_NaN();
     }
     return g;
@@ -55,7 +92,7 @@ bool LocalPointAverager::isStationaryJump(double latDeg, double lonDeg, double a
         return false;
     }
     const GeoCoord mean = meanGeodetic();
-    if (!mean.valid) {
+    if (mean.valid == false) {
         return false;
     }
     const double n = static_cast<double>(m_samples.size());
@@ -97,10 +134,10 @@ std::optional<double> LocalPointAverager::horizontalStdM() const {
     const double sinLon = std::sin(lon), cosLon = std::cos(lon);
 
     double sumSq = 0.0;
-    for (const EcefCoord& s : m_samples) {
-        const double dx = s.x - mean.x;
-        const double dy = s.y - mean.y;
-        const double dz = s.z - mean.z;
+    for (const Sample& s : m_samples) {
+        const double dx = s.ecef.x - mean.x;
+        const double dy = s.ecef.y - mean.y;
+        const double dz = s.ecef.z - mean.z;
         const double east = -sinLon * dx + cosLon * dy;
         const double north = -sinLat * cosLon * dx - sinLat * sinLon * dy + cosLat * dz;
         sumSq += east * east + north * north;
@@ -110,7 +147,7 @@ std::optional<double> LocalPointAverager::horizontalStdM() const {
 
 //================================================================================
 std::optional<double> LocalPointAverager::verticalStdM() const {
-    if (!m_hasAltitude || m_samples.size() < 2) {
+    if (m_hasAltitude == false || m_samples.size() < 2) {
         return std::nullopt;
     }
     const double n = static_cast<double>(m_samples.size());
@@ -122,10 +159,10 @@ std::optional<double> LocalPointAverager::verticalStdM() const {
     const double sinLon = std::sin(lon), cosLon = std::cos(lon);
 
     double sumSq = 0.0;
-    for (const EcefCoord& s : m_samples) {
-        const double dx = s.x - mean.x;
-        const double dy = s.y - mean.y;
-        const double dz = s.z - mean.z;
+    for (const Sample& s : m_samples) {
+        const double dx = s.ecef.x - mean.x;
+        const double dy = s.ecef.y - mean.y;
+        const double dz = s.ecef.z - mean.z;
         const double up = cosLat * cosLon * dx + cosLat * sinLon * dy + sinLat * dz;
         sumSq += up * up;
     }

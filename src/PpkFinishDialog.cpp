@@ -105,7 +105,7 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
             sd += tr("H: %1 m").arg(*record.avgHStdM, 0, 'f', 3);
         }
         if (record.avgVStdM) {
-            if (!sd.isEmpty()) {
+            if (sd.isEmpty() == false) {
                 sd += QStringLiteral("   ");
             }
             sd += tr("V: %1 m").arg(*record.avgVStdM, 0, 'f', 3);
@@ -137,7 +137,7 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
     }
 
     const QFileInfo rawInfo(record.ppkFile);
-    const bool hasPpk = !record.ppkFile.isEmpty() && rawInfo.exists();
+    const bool hasPpk = record.ppkFile.isEmpty() == false && rawInfo.exists();
     if (hasPpk) {
         form->addRow(tr("PPK raw file:"),
                      new QLabel(QStringLiteral("%1 (%2)").arg(rawInfo.fileName(), formatFileSize(rawInfo.size())), this));
@@ -152,7 +152,7 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
 #endif
     layout->addLayout(form);
     const QStringList warnings = collectionWarnings(record);
-    if (!warnings.isEmpty()) {
+    if (warnings.isEmpty() == false) {
         auto* warningLabel = new QLabel(QStringLiteral("⚠ ") + warnings.join(QStringLiteral("\n⚠ ")), this);
         warningLabel->setWordWrap(true);
         warningLabel->setStyleSheet(QStringLiteral("color: #c62828; font-weight: bold;"));
@@ -184,7 +184,7 @@ PpkFinishDialog::PpkFinishDialog(const PointRecord& record, GnssProtocol ppkProt
 //================================================================================
 void PpkFinishDialog::exportRawFile() {
     const QFileInfo info(m_record.ppkFile);
-    if (!info.exists()) {
+    if (info.exists() == false) {
         QMessageBox::warning(this, tr("PPK File"), tr("Raw file no longer exists:\n%1").arg(m_record.ppkFile));
         return;
     }
@@ -202,7 +202,7 @@ void PpkFinishDialog::exportRawFile() {
     }
 
     QFile::remove(dest);
-    if (!QFile::copy(m_record.ppkFile, dest)) {
+    if (QFile::copy(m_record.ppkFile, dest) == false) {
         QMessageBox::warning(this, tr("Export"), tr("Could not copy file to %1").arg(dest));
         return;
     }
@@ -229,7 +229,7 @@ void PpkFinishDialog::convertToRinex() {
 
     const RinexResult res = RinexConverter::convertToRinex(
             m_record.ppkFile, m_protocol, m_record.name, approx, outDir);
-    if (!res.ok) {
+    if (res.ok == false) {
         QMessageBox::warning(this, tr("RINEX Conversion"), res.error);
         return;
     }

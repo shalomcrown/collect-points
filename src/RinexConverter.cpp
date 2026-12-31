@@ -79,7 +79,7 @@ RinexResult convertToRinex(const QString& rawPath,
                            const QString& outputDir) {
     RinexResult result;
     const QFileInfo inputInfo(rawPath);
-    if (!inputInfo.exists() || inputInfo.size() == 0) {
+    if (inputInfo.exists() == false || inputInfo.size() == 0) {
         result.error = QStringLiteral("Raw PPK file does not exist or is empty.");
         return result;
     }
@@ -144,7 +144,7 @@ RinexResult convertToRinex(const QString& rawPath,
     }
 
     const int ok = convrnx(format, &opt, inBytes.constData(), ofile.data());
-    if (!ok) {
+    if (ok == false) {
         result.error = QStringLiteral("RINEX conversion failed (no valid raw observations found).");
         return result;
     }

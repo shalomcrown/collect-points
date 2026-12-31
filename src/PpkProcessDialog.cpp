@@ -193,7 +193,7 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
     m_providerCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
 #endif
     for (const CorsProvider& p : CorsDownloader::providers()) {
-        if (!p.stubbed) {
+        if (p.stubbed == false) {
             m_providerCombo->addItem(QStringLiteral("%1 (%2)").arg(p.name, p.region), p.id);
         }
     }
@@ -287,7 +287,7 @@ PpkProcessDialog::PpkProcessDialog(PointDatabase& database, const QString& activ
         m_statusLabel->setText(msg);
     });
     connect(m_downloader, &CorsDownloader::finished, this, [this](const CorsDownloadResult& dl) {
-        if (!dl.ok) {
+        if (dl.ok == false) {
             setBusy(false);
             m_statusLabel->setText(dl.error);
             QMessageBox::warning(this, tr("CORS Download"), dl.error);
@@ -352,7 +352,7 @@ void PpkProcessDialog::reloadPoints() {
 
     m_points.clear();
     for (const PointRecord& r : all) {
-        if (!r.ppkFile.isEmpty() && QFileInfo::exists(r.ppkFile)) {
+        if (r.ppkFile.isEmpty() == false && QFileInfo::exists(r.ppkFile)) {
             m_points.append(r);
         }
     }
@@ -447,7 +447,7 @@ void PpkProcessDialog::pickCorsStationOnMap() {
     }
 
     CorsStationDialog dlg(providerId, providerName, center, markers, this);
-    if (dlg.exec() == QDialog::Accepted && !dlg.selectedStationId().isEmpty()) {
+    if (dlg.exec() == QDialog::Accepted && dlg.selectedStationId().isEmpty() == false) {
         m_stationIdEdit->setText(dlg.selectedStationId().toUpper());
     }
 }
@@ -459,7 +459,7 @@ void PpkProcessDialog::browseBaseObs() {
             tr("Select Base Station Observation File(s)"),
             QString(),
             tr("GNSS / RINEX Files (*.obs *.rnx *.??o *.crx *.??d *.ubx *.sbf *.gps);;All Files (*)"));
-    if (!files.isEmpty()) {
+    if (files.isEmpty() == false) {
         m_baseObsEdit->setText(files.join(QLatin1Char(';')));
     }
 }
@@ -471,7 +471,7 @@ void PpkProcessDialog::browseBaseNav() {
             tr("Select Base Navigation File(s)"),
             QString(),
             tr("RINEX Nav Files (*.nav *.??n *.??p *.rnx);;All Files (*)"));
-    if (!files.isEmpty()) {
+    if (files.isEmpty() == false) {
         m_baseNavEdit->setText(files.join(QLatin1Char(';')));
     }
 }
@@ -527,17 +527,17 @@ void PpkProcessDialog::startProcessing() {
     QDateTime maxUtc;
     for (int row : selectedRows) {
         const QDateTime dt = QDateTime::fromString(m_points[row].timestampUtc, Qt::ISODate).toUTC();
-        if (!dt.isValid()) {
+        if (dt.isValid() == false) {
             continue;
         }
-        if (!minUtc.isValid() || dt < minUtc) {
+        if (minUtc.isValid() == false || dt < minUtc) {
             minUtc = dt;
         }
-        if (!maxUtc.isValid() || dt > maxUtc) {
+        if (maxUtc.isValid() == false || dt > maxUtc) {
             maxUtc = dt;
         }
     }
-    if (!minUtc.isValid()) {
+    if (minUtc.isValid() == false) {
         QMessageBox::warning(this, tr("CORS Download"), tr("Selected points do not have valid UTC timestamps."));
         return;
     }
@@ -637,7 +637,7 @@ void PpkProcessDialog::onPointProcessed(int row, const PpkPointResult& result) {
 //================================================================================
 void PpkProcessDialog::onBatchFinished() {
     setBusy(false);
-    m_applyButton->setEnabled(!m_results.isEmpty());
+    m_applyButton->setEnabled(m_results.isEmpty() == false);
     if (m_cancelRequested) {
         m_statusLabel->setText(tr("PPK processing cancelled. %1 point(s) solved.").arg(m_results.size()));
     } else {
@@ -650,7 +650,7 @@ void PpkProcessDialog::applyResults() {
     int saved = 0;
     QString lastError;
     for (PointRecord& r : m_points) {
-        if (!m_results.contains(r.id)) {
+        if (m_results.contains(r.id) == false) {
             continue;
         }
         const PpkPointResult& res = m_results[r.id];
@@ -699,13 +699,13 @@ void PpkProcessDialog::done(int r) {
 
 //================================================================================
 void PpkProcessDialog::setBusy(bool busy) {
-    m_runButton->setEnabled(!busy);
+    m_runButton->setEnabled(busy == false);
     m_cancelButton->setEnabled(busy);
-    m_projectCombo->setEnabled(!busy);
-    m_selectAllButton->setEnabled(!busy);
-    m_selectNoneButton->setEnabled(!busy);
-    m_closeButton->setEnabled(!busy);
-    if (!busy) {
+    m_projectCombo->setEnabled(busy == false);
+    m_selectAllButton->setEnabled(busy == false);
+    m_selectNoneButton->setEnabled(busy == false);
+    m_closeButton->setEnabled(busy == false);
+    if (busy == false) {
         m_progressBar->setVisible(false);
     }
 }

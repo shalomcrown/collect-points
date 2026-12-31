@@ -34,7 +34,7 @@ OpenProjectDialog::OpenProjectDialog(PointDatabase& database, const QString& cur
     m_list = new QListWidget(this);
     connect(m_list, &QListWidget::currentItemChanged, this, [this]() { updateState(); });
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem*) {
-        if (!m_newCheck->isChecked()) {
+        if (m_newCheck->isChecked() == false) {
             acceptSelection();
         }
     });
@@ -44,7 +44,7 @@ OpenProjectDialog::OpenProjectDialog(PointDatabase& database, const QString& cur
     m_newNameEdit->setPlaceholderText(tr("Project name"));
     m_newNameEdit->setEnabled(false);
     connect(m_newCheck, &QCheckBox::toggled, this, [this](bool checked) {
-        m_list->setEnabled(!checked);
+        m_list->setEnabled(checked == false);
         m_newNameEdit->setEnabled(checked);
         if (checked) {
             m_newNameEdit->setFocus();
@@ -99,7 +99,7 @@ void OpenProjectDialog::populateList(const QString& selectProject) {
     noneItem->setData(kProjectNameRole, QString());
 
     QStringList names = m_database.projects();
-    if (!selectProject.isEmpty() && !names.contains(selectProject)) {
+    if (selectProject.isEmpty() == false && names.contains(selectProject) == false) {
         names.append(selectProject);
         names.sort(Qt::CaseInsensitive);
     }
@@ -118,7 +118,7 @@ void OpenProjectDialog::populateList(const QString& selectProject) {
 //================================================================================
 void OpenProjectDialog::deleteSelected() {
     QListWidgetItem* item = m_list->currentItem();
-    if (!item) {
+    if (item == nullptr) {
         return;
     }
     const QString project = item->data(kProjectNameRole).toString();
@@ -151,12 +151,12 @@ void OpenProjectDialog::deleteSelected() {
 //================================================================================
 void OpenProjectDialog::updateState() {
     if (m_newCheck->isChecked()) {
-        m_okButton->setEnabled(!m_newNameEdit->text().trimmed().isEmpty());
+        m_okButton->setEnabled(m_newNameEdit->text().trimmed().isEmpty() == false);
         m_deleteButton->setEnabled(false);
     } else {
         QListWidgetItem* item = m_list->currentItem();
         m_okButton->setEnabled(item != nullptr);
-        m_deleteButton->setEnabled(item != nullptr && !item->data(kProjectNameRole).toString().isEmpty());
+        m_deleteButton->setEnabled(item != nullptr && item->data(kProjectNameRole).toString().isEmpty() == false);
     }
 }
 

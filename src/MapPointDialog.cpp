@@ -27,6 +27,23 @@ constexpr int kMinDurationSeconds = 10;
 constexpr int kMaxDurationSeconds = 30 * 86400;  // 30 days
 constexpr int kMinWindowSeconds = 10;
 constexpr int kMaxWindowSeconds = 7 * 86400;     // 7 days
+constexpr int kMinSpoofingMarginSeconds = 0;
+constexpr int kMaxSpoofingMarginSeconds = 7 * 86400;
+
+//================================================================================
+// QScrollArea::sizeHint() caps height at a small default even with AdjustToContents.
+class ContentScrollArea : public QScrollArea {
+public:
+    using QScrollArea::QScrollArea;
+
+    //================================================================================
+    QSize sizeHint() const override {
+        if (widget()) {
+            return widget()->sizeHint();
+        }
+        return QScrollArea::sizeHint();
+    }
+};
 
 }  // namespace
 
@@ -49,7 +66,7 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     m_warningLabel->setWordWrap(true);
 
     auto* form = new QFormLayout;
-    if (!context.project.isEmpty()) {
+    if (context.project.isEmpty() == false) {
         form->addRow(tr("Project:"), new QLabel(context.project, content));
     }
     form->addRow(tr("Name:"), m_nameEdit);
@@ -82,7 +99,7 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
 
     m_ppkCheck = new QCheckBox(tr("Collect PPK raw data"), bgGroup);
     m_ppkCheck->setEnabled(supportsPpk);
-    if (!supportsPpk) {
+    if (supportsPpk == false) {
         m_ppkCheck->setToolTip(tr("Requires an external u-blox, NovAtel, or Septentrio receiver."));
     }
     connect(m_ppkCheck, &QCheckBox::toggled, this, &MapPointDialog::updateState);
@@ -110,6 +127,20 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     m_windowEdit->setToolTip(durationTip);
     connect(m_windowEdit, &QLineEdit::textChanged, this, &MapPointDialog::updateState);
 
+    m_autoContinueSpoofingCheck = new QCheckBox(tr("Automatically continue after spoofing"), bgGroup);
+    m_autoContinueSpoofingCheck->setChecked(true);
+    m_autoContinueSpoofingCheck->setToolTip(
+            tr("When spoofing is detected, pause averaging, discard the preceding spoofing margin of data, "
+               "and resume automatically after the same margin passes with no spoofing."));
+    connect(m_autoContinueSpoofingCheck, &QCheckBox::toggled, this, &MapPointDialog::updateState);
+
+    m_spoofingMarginEdit = new QLineEdit(QStringLiteral("5m"), bgGroup);
+    m_spoofingMarginEdit->setPlaceholderText(tr("e.g. 5m, 300s, 0:05"));
+    m_spoofingMarginEdit->setToolTip(
+            tr("How much recent data to remove when spoofing is detected, and how long to wait after spoofing "
+               "ends before resuming. ") + durationTip);
+    connect(m_spoofingMarginEdit, &QLineEdit::textChanged, this, &MapPointDialog::updateState);
+
     m_keepStaticCheck = new QCheckBox(tr("Keep GPS in static mode when done"), bgGroup);
     m_keepStaticCheck->setChecked(false);
 
@@ -126,6 +157,8 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     bgForm->addRow(tr("Max time:"), m_durationEdit);
     bgForm->addRow(tr("Stop early below:"), m_minDevSpin);
     bgForm->addRow(tr("Stability window:"), m_windowEdit);
+    bgForm->addRow(QString(), m_autoContinueSpoofingCheck);
+    bgForm->addRow(tr("Spoofing margin:"), m_spoofingMarginEdit);
     bgForm->addRow(QString(), m_keepStaticCheck);
     bgForm->addRow(m_bgHintLabel);
     bgForm->addRow(m_startBgButton);
@@ -137,7 +170,7 @@ MapPointDialog::MapPointDialog(const MapPointContext& context, QWidget* parent)
     contentLayout->addWidget(m_gpsButton);
     contentLayout->addWidget(bgGroup);
 
-    auto* scroll = new QScrollArea(this);
+    auto* scroll = new ContentScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
@@ -200,6 +233,8 @@ CollectionOptions MapPointDialog::collectionOptions() const {
     opts.durationSeconds = parseDurationSeconds(m_durationEdit->text()).value_or(120);
     opts.minDeviationMeters = m_minDevSpin->value();
     opts.stabilityWindowSeconds = parseDurationSeconds(m_windowEdit->text()).value_or(60);
+    opts.autoContinueAfterSpoofing = m_autoContinueSpoofingCheck->isEnabled() && m_autoContinueSpoofingCheck->isChecked();
+    opts.spoofingMarginSeconds = parseDurationSeconds(m_spoofingMarginEdit->text()).value_or(300);
     opts.keepStaticMode = m_keepStaticCheck->isEnabled() && m_keepStaticCheck->isChecked();
     return opts;
 }
@@ -220,7 +255,7 @@ void MapPointDialog::chooseBackgroundCollection() {
 //================================================================================
 void MapPointDialog::updateState() {
     const GpsSnapshot& gps = m_context.gps;
-    const bool hasName = !pointName().isEmpty();
+    const bool hasName = pointName().isEmpty() == false;
 
     if (gps.valid) {
         QString gpsText = QStringLiteral("%1, %2").arg(gps.lat, 0, 'f', 7).arg(gps.lon, 0, 'f', 7);
@@ -241,11 +276,11 @@ void MapPointDialog::updateState() {
     }
 
     const double limit = proximityLimitMeters(gps.hAccM);
-    const bool nearGps = !gps.valid || (distance && *distance <= limit);
+    const bool nearGps = gps.valid == false || (distance && *distance <= limit);
 
-    if (!gps.valid) {
+    if (gps.valid == false) {
         m_warningLabel->setText(tr("No GPS fix yet, so the distance to your position is not checked."));
-    } else if (!nearGps) {
+    } else if (nearGps == false) {
         m_warningLabel->setText(tr("The map point is %1 m from your GPS position. The limit is %2 m. "
                                    "Move the map so the + is closer, or use current/averaged GPS coordinates.")
                                         .arg(*distance, 0, 'f', 1)
@@ -262,21 +297,28 @@ void MapPointDialog::updateState() {
     const bool usesWindow = (avgMode == kAvgLocal);
     m_minDevSpin->setEnabled(avgMode != kAvgNone);
     m_windowEdit->setEnabled(usesWindow);
+    m_autoContinueSpoofingCheck->setEnabled(usesWindow);
+    m_spoofingMarginEdit->setEnabled(usesWindow);
     m_keepStaticCheck->setEnabled(avgMode == kAvgDevice);
 
     const std::optional<int> durationS = parseDurationSeconds(m_durationEdit->text());
     const bool durationOk = durationS && *durationS >= kMinDurationSeconds && *durationS <= kMaxDurationSeconds;
     const std::optional<int> windowS = parseDurationSeconds(m_windowEdit->text());
-    const bool windowOk = !usesWindow || (windowS && *windowS >= kMinWindowSeconds && *windowS <= kMaxWindowSeconds);
+    const bool windowOk = usesWindow == false || (windowS && *windowS >= kMinWindowSeconds && *windowS <= kMaxWindowSeconds);
+    const std::optional<int> marginS = parseDurationSeconds(m_spoofingMarginEdit->text());
+    const bool marginOk = usesWindow == false ||
+                          (marginS && *marginS >= kMinSpoofingMarginSeconds && *marginS <= kMaxSpoofingMarginSeconds);
 
     QString hint;
-    if (!durationOk) {
+    if (durationOk == false) {
         hint = tr("Enter a valid max time between 10 s and 30 d (e.g. 120s, 5m, 1:30, 2d).");
-    } else if (!windowOk) {
+    } else if (windowOk == false) {
         hint = tr("Enter a valid stability window between 10 s and 7 d (e.g. 60s, 5m, 0:10).");
+    } else if (marginOk == false) {
+        hint = tr("Enter a valid spoofing margin between 0 s and 7 d (e.g. 5m, 300s).");
     }
     m_bgHintLabel->setText(hint);
-    m_bgHintLabel->setVisible(!hint.isEmpty());
+    m_bgHintLabel->setVisible(hint.isEmpty() == false);
 
-    m_startBgButton->setEnabled(hasName && (avgMode != kAvgNone || hasPpk) && durationOk && windowOk);
+    m_startBgButton->setEnabled(hasName && (avgMode != kAvgNone || hasPpk) && durationOk && windowOk && marginOk);
 }

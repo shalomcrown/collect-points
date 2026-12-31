@@ -46,7 +46,7 @@ bool ensureRinexFile(const QString& inputPath,
         const QString restoredName = QFileInfo(HatanakaDecoder::restoredPathFor(inputPath)).fileName();
         const QString restored = QDir(workDir).filePath(restoredName);
         QString decodeError;
-        if (!HatanakaDecoder::decompressFile(inputPath, restored, &decodeError)) {
+        if (HatanakaDecoder::decompressFile(inputPath, restored, &decodeError) == false) {
             if (error) {
                 *error = QStringLiteral("Hatanaka decoding failed: %1").arg(decodeError);
             }
@@ -65,14 +65,14 @@ bool ensureRinexFile(const QString& inputPath,
     }
 
     const RinexResult rnx = RinexConverter::convertToRinex(inputPath, proto, markerName, approxPos, workDir);
-    if (!rnx.ok || rnx.obsPath.isEmpty()) {
+    if (rnx.ok == false || rnx.obsPath.isEmpty()) {
         if (error) {
             *error = rnx.error.isEmpty() ? QStringLiteral("RINEX conversion failed.") : rnx.error;
         }
         return false;
     }
     *obsOut = rnx.obsPath;
-    if (!rnx.navPath.isEmpty() && QFileInfo::exists(rnx.navPath) && navOut) {
+    if (rnx.navPath.isEmpty() == false && QFileInfo::exists(rnx.navPath) && navOut) {
         navOut->append(rnx.navPath);
     }
     return true;
@@ -170,7 +170,7 @@ PpkPointResult parsePosContent(const QString& content) {
         ep.sde = parts[8].toDouble();
         ep.sdu = parts[9].toDouble();
         ep.ratio = parts[14].toDouble();
-        if (!okLat || !okLon || !okAlt || !okQ || ep.q <= 0) {
+        if (okLat == false || okLon == false || okAlt == false || okQ == false || ep.q <= 0) {
             continue;
         }
 
@@ -196,7 +196,7 @@ PpkPointResult parsePosContent(const QString& content) {
             break;
         }
     }
-    if (!chosen) {
+    if (chosen == nullptr) {
         chosen = &epochs.back();
     }
 
@@ -221,7 +221,7 @@ PpkPointResult parsePosContent(const QString& content) {
 //================================================================================
 PpkPointResult parsePosFile(const QString& posPath) {
     QFile file(posPath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text) == false) {
         PpkPointResult r;
         r.error = QStringLiteral("Could not open solution file: %1").arg(posPath);
         return r;
@@ -240,7 +240,7 @@ PpkPointResult processPoint(const PointRecord& point,
     PpkPointResult result;
     result.baseName = base.baseName;
 
-    if (point.ppkFile.isEmpty() || !QFileInfo::exists(point.ppkFile)) {
+    if (point.ppkFile.isEmpty() || QFileInfo::exists(point.ppkFile) == false) {
         result.error = QStringLiteral("Rover PPK file is missing.");
         return result;
     }
@@ -262,7 +262,7 @@ PpkPointResult processPoint(const PointRecord& point,
     QString roverObs;
     QStringList navFiles = base.navFiles;
     QString convErr;
-    if (!ensureRinexFile(point.ppkFile, point.name, approxRover, dir, &roverObs, &navFiles, &convErr)) {
+    if (ensureRinexFile(point.ppkFile, point.name, approxRover, dir, &roverObs, &navFiles, &convErr) == false) {
         result.error = QStringLiteral("Rover RINEX conversion failed: %1").arg(convErr);
         return result;
     }
@@ -270,7 +270,7 @@ PpkPointResult processPoint(const PointRecord& point,
     QStringList baseObsList;
     for (const QString& b : base.obsFiles) {
         QString bObs;
-        if (!ensureRinexFile(b, QStringLiteral("BASE"), base.basePosition, dir, &bObs, &navFiles, &convErr)) {
+        if (ensureRinexFile(b, QStringLiteral("BASE"), base.basePosition, dir, &bObs, &navFiles, &convErr) == false) {
             result.error = QStringLiteral("Base RINEX conversion failed: %1").arg(convErr);
             return result;
         }
@@ -282,7 +282,7 @@ PpkPointResult processPoint(const PointRecord& point,
     utf8Paths.push_back(roverObs.toUtf8());
     for (const QString& bObs : baseObsList) utf8Paths.push_back(bObs.toUtf8());
     for (const QString& nav : navFiles) {
-        if (!nav.isEmpty() && QFileInfo::exists(nav)) {
+        if (nav.isEmpty() == false && QFileInfo::exists(nav)) {
             utf8Paths.push_back(nav.toUtf8());
         }
     }
@@ -335,7 +335,7 @@ PpkPointResult processPoint(const PointRecord& point,
                       outPathUtf8.constData(), "", "");
     }
 
-    if (ret != 0 && !QFileInfo::exists(outPath)) {
+    if (ret != 0 && QFileInfo::exists(outPath) == false) {
         result.error = QStringLiteral("RTKLIB postpos failed (code %1).").arg(ret);
         return result;
     }
@@ -347,7 +347,7 @@ PpkPointResult processPoint(const PointRecord& point,
         const double origLat = point.gpsLat.value_or(point.lat);
         const double origLon = point.gpsLon.value_or(point.lon);
         result.shiftFromOriginalM = Geo::distanceMeters(origLat, origLon, result.lat, result.lon);
-        if (!result.baselineKm && base.basePosition && base.basePosition->valid) {
+        if (result.baselineKm.has_value() == false && base.basePosition && base.basePosition->valid) {
             result.baselineKm =
                     Geo::distanceMeters(base.basePosition->lat, base.basePosition->lon, result.lat, result.lon) /
                     1000.0;

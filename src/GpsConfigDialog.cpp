@@ -126,7 +126,7 @@ GpsConfigDialog::GpsConfigDialog(const GpsConfig& current, QWidget* parent)
     connect(m_autoBaudCheck, &QCheckBox::toggled, this, &GpsConfigDialog::updateEnabledState);
 
     refreshDevices();
-    if (!current.devicePath.isEmpty()) {
+    if (current.devicePath.isEmpty() == false) {
         const int idx = m_deviceCombo->findText(current.devicePath);
         if (idx >= 0) {
             m_deviceCombo->setCurrentIndex(idx);
@@ -162,16 +162,16 @@ void GpsConfigDialog::refreshDevices() {
     m_deviceCombo->clear();
     m_deviceCombo->addItems(devices);
 
-    if (!previous.isEmpty()) {
+    if (previous.isEmpty() == false) {
         const int idx = m_deviceCombo->findText(previous);
         if (idx >= 0) {
             m_deviceCombo->setCurrentIndex(idx);
-        } else if (!devices.isEmpty()) {
+        } else if (devices.isEmpty() == false) {
             m_deviceCombo->setCurrentIndex(0);
         } else {
             m_deviceCombo->setEditText(previous);
         }
-    } else if (!devices.isEmpty()) {
+    } else if (devices.isEmpty() == false) {
         m_deviceCombo->setCurrentIndex(0);
     }
 
@@ -194,7 +194,7 @@ void GpsConfigDialog::updateEnabledState() {
 
     m_deviceCombo->setEnabled(serialActive);
     m_autoBaudCheck->setEnabled(serialActive);
-    m_baudCombo->setEnabled(serialActive && !m_autoBaudCheck->isChecked());
+    m_baudCombo->setEnabled(serialActive && m_autoBaudCheck->isChecked() == false);
     m_hostEdit->setEnabled(networkActive);
     m_portSpin->setEnabled(networkActive);
     m_tokenEdit->setEnabled(serialActive || networkActive);
@@ -205,7 +205,7 @@ void GpsConfigDialog::updateEnabledState() {
     } else if (externalUdp) {
         m_hostEdit->setPlaceholderText(tr("Optional sender IP filter (leave blank for any)"));
         m_noteLabel->setText(tr("Listens for UDP datagrams on the specified port. Optionally enter a sender IP to filter."));
-    } else if (externalSerial && !supported) {
+    } else if (externalSerial && supported == false) {
         m_noteLabel->setText(tr("External serial GPS is not available on this platform yet. "
                                 "Windows COM port support is not implemented yet."));
     } else if (m_autoBaudCheck->isChecked() && serialActive) {

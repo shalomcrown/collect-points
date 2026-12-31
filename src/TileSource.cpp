@@ -122,12 +122,12 @@ QVector<TileSource> TileSourceRegistry::loadAll() {
     }
 
     const QJsonDocument doc = QJsonDocument::fromJson(raw);
-    if (!doc.isArray()) {
+    if (doc.isArray() == false) {
         return result;
     }
 
     for (const QJsonValue& val : doc.array()) {
-        if (!val.isObject()) {
+        if (val.isObject() == false) {
             continue;
         }
         const QJsonObject obj = val.toObject();
@@ -145,7 +145,7 @@ QVector<TileSource> TileSourceRegistry::loadAll() {
         src.maxZoom = obj.value(QStringLiteral("maxZoom")).toInt(19);
         src.attribution = obj.value(QStringLiteral("attribution")).toString();
         src.builtin = false;
-        if (!src.id.isEmpty() && !src.name.isEmpty() && !src.urlTemplate.isEmpty()) {
+        if (src.id.isEmpty() == false && src.name.isEmpty() == false && src.urlTemplate.isEmpty() == false) {
             result.push_back(src);
         }
     }
@@ -200,7 +200,7 @@ TileSource TileSourceRegistry::findByIdOrDefault(const QVector<TileSource>& sour
             return src;
         }
     }
-    if (!sources.isEmpty()) {
+    if (sources.isEmpty() == false) {
         return sources.front();
     }
     return builtinSources().front();

@@ -189,7 +189,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
                         break;
                     }
                 }
-                if (!drewFallback) {
+                if (drewFallback == false) {
                     painter.setPen(QColor(210, 210, 210));
                     painter.drawRect(tileRect);
                 }
@@ -219,7 +219,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
 
     // Saved map points with their names.
     // Coverage circles (e.g. CORS base stations + PPK radius).
-    if (!m_coverageCircles.isEmpty()) {
+    if (m_coverageCircles.isEmpty() == false) {
         painter.setRenderHint(QPainter::Antialiasing, true);
         QFont stationFont = font();
         stationFont.setPointSize(8);
@@ -250,7 +250,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
             painter.setBrush(c.selected ? QColor(22, 163, 74) : QColor(2, 132, 199));
             painter.drawEllipse(pos, c.selected ? 7.5 : 6.0, c.selected ? 7.5 : 6.0);
 
-            if (!c.label.isEmpty()) {
+            if (c.label.isEmpty() == false) {
                 const int labelW = stationMetrics.horizontalAdvance(c.label) + 10;
                 const QRect labelRect(static_cast<int>(pos.x()) + 10,
                                       static_cast<int>(pos.y()) - stationMetrics.height() / 2 - 3,
@@ -325,7 +325,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
     painter.drawText(coordRect, Qt::AlignCenter, coordText);
 
     // Attribution badge (bottom-right)
-    if (!m_tileSource.attribution.isEmpty()) {
+    if (m_tileSource.attribution.isEmpty() == false) {
         const QString attr = m_tileSource.attribution;
         const int attrW = fm.horizontalAdvance(attr) + 14;
         const QRect attrRect(width() - attrW - 8, height() - fm.height() - 14, attrW, fm.height() + 6);
@@ -359,7 +359,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
     };
 
     // Top HUD pill: device type and baud rate (clear of left menu button & right zoom buttons).
-    if (!m_gpsHud.deviceLabel.isEmpty()) {
+    if (m_gpsHud.deviceLabel.isEmpty() == false) {
         const QString topText = m_gpsHud.rateLabel.isEmpty()
                 ? m_gpsHud.deviceLabel
                 : QStringLiteral("%1 · %2").arg(m_gpsHud.deviceLabel, m_gpsHud.rateLabel);
@@ -384,7 +384,7 @@ void MapWidget::paintEvent(QPaintEvent*) {
     }
 
     // Active project badge (top-left on desktop, below the menu button on Android).
-    if (!m_projectName.isEmpty()) {
+    if (m_projectName.isEmpty() == false) {
         const QString projText = QStringLiteral("Project: %1").arg(m_projectName);
         const int badgeW = std::min(width() - 80, fm.horizontalAdvance(projText) + 16);
         const int badgeH = fm.height() + 8;
@@ -454,7 +454,7 @@ void MapWidget::mousePressEvent(QMouseEvent* event) {
 
 //================================================================================
 void MapWidget::mouseMoveEvent(QMouseEvent* event) {
-    if (!m_dragging) {
+    if (m_dragging == false) {
         return;
     }
     const QPoint delta = event->pos() - m_lastDragPos;
@@ -472,7 +472,7 @@ void MapWidget::mouseReleaseEvent(QMouseEvent* event) {
         m_dragging = false;
         setCursor(Qt::OpenHandCursor);
 
-        if (!m_coverageCircles.isEmpty() && (event->pos() - m_pressPos).manhattanLength() <= 6) {
+        if (m_coverageCircles.isEmpty() == false && (event->pos() - m_pressPos).manhattanLength() <= 6) {
             const QPointF centerPx = Geo::latLonToWorldPixel(m_centerLat, m_centerLon, m_zoom);
             const double topLeftX = centerPx.x() - width() / 2.0;
             const double topLeftY = centerPx.y() - height() / 2.0;
@@ -487,7 +487,7 @@ void MapWidget::mouseReleaseEvent(QMouseEvent* event) {
                     bestId = c.id;
                 }
             }
-            if (!bestId.isEmpty()) {
+            if (bestId.isEmpty() == false) {
                 emit coverageCircleClicked(bestId);
             }
         }
@@ -551,7 +551,7 @@ bool MapWidget::event(QEvent* event) {
 //================================================================================
 bool MapWidget::gestureEvent(QGestureEvent* event) {
     QGesture* gesture = event->gesture(Qt::PinchGesture);
-    if (!gesture) {
+    if (gesture == nullptr) {
         return false;
     }
     auto* pinch = static_cast<QPinchGesture*>(gesture);

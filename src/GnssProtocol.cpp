@@ -170,7 +170,7 @@ std::optional<double> parseNmeaCoordinate(const std::string& value, const std::s
     }
     const auto degrees = parseDouble(value.substr(0, dot - 2));
     const auto minutes = parseDouble(value.substr(dot - 2));
-    if (!degrees || !minutes) {
+    if (degrees.has_value() == false || minutes.has_value() == false) {
         return std::nullopt;
     }
 
@@ -190,7 +190,7 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
     }
 
     std::string line(reinterpret_cast<const char*>(p), static_cast<std::size_t>(end - p));
-    if (!line.empty() && line.back() == '\r') {
+    if (line.empty() == false && line.back() == '\r') {
         line.pop_back();
     }
 
@@ -232,7 +232,7 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         const std::string& quality = fields[6];
         const auto lat = parseNmeaCoordinate(fields[2], fields[3]);
         const auto lon = parseNmeaCoordinate(fields[4], fields[5]);
-        if (!quality.empty() && quality != "0" && lat && lon) {
+        if (quality.empty() == false && quality != "0" && lat && lon) {
             GnssFix fix = telemetry;
             fix.protocol = GnssProtocol::Nmea;
             fix.lat = *lat;
@@ -257,7 +257,7 @@ Parsed parseNmea(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
         }
     } else if (sentence == "GSV" && fields.size() >= 4) {
         // $xxGSV,numMsg,msgNum,numSV,...  One set per constellation (talker = first two chars).
-        if (!telemetry.hasBinarySatsInView) {
+        if (telemetry.hasBinarySatsInView == false) {
             if (const auto inView = parseInt(fields[3])) {
                 telemetry.gsvInViewByTalker[address.substr(0, 2)] = *inView;
                 int total = 0;
@@ -623,13 +623,13 @@ Parsed parseNovatel(const std::uint8_t* p, std::size_t n, GnssFix& telemetry) {
 Parsed parseNovatelAscii(const std::uint8_t* p, std::size_t n) {
     const std::size_t limit = std::min(n, kMaxNmeaBytes);
     const std::uint8_t* end = static_cast<const std::uint8_t*>(std::memchr(p, '\n', limit));
-    if (!end) {
+    if (end == nullptr) {
         return {limit < kMaxNmeaBytes ? Result::NeedMore : Result::NotAFrame, 0, GnssProtocol::None};
     }
 
     const std::size_t consumed = static_cast<std::size_t>(end - p) + 1;
     std::string line(reinterpret_cast<const char*>(p), consumed);
-    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    while (line.empty() == false && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
 
     const std::size_t star = line.rfind('*');
     if (star == std::string::npos || star + 9 != line.size()) {
@@ -678,7 +678,7 @@ Parsed parseNovatelAscii(const std::uint8_t* p, std::size_t n) {
                     status.vStdM = *hgtStd;
                 }
                 status.complete = (fields[6] == "COMPLETE");
-                status.active = !status.complete;
+                status.active = status.complete == false;
                 if (const auto t = parseInt(fields[7])) {
                     status.elapsedSeconds = *t;
                 }
@@ -809,9 +809,9 @@ int GnssStreamParser::feed(const std::uint8_t* data, std::size_t size) {
             if (parsed.updatesSpoofing) {
                 m_rfStatus.spoofingDetected = parsed.rfStatus->spoofingDetected;
             }
-            if (!parsed.rfStatus->detail.empty()) {
+            if (parsed.rfStatus->detail.empty() == false) {
                 m_rfStatus.detail = parsed.rfStatus->detail;
-            } else if (!m_rfStatus.spoofingDetected && !m_rfStatus.jammingDetected) {
+            } else if (m_rfStatus.spoofingDetected == false && m_rfStatus.jammingDetected == false) {
                 m_rfStatus.detail.clear();
             }
             if (m_onRfStatus) {
@@ -918,17 +918,17 @@ std::vector<std::vector<std::uint8_t>> switchToRoverCommands(GnssProtocol protoc
 // the legacy 1004/1012. GLONASS fixing needs 1230, and some rovers use 1033 for it.
 std::vector<std::vector<std::uint8_t>> baseStationCommands(GnssProtocol protocol,
                                                            const BaseStationSettings& settings) {
-    if (!std::isfinite(settings.latDeg) || std::abs(settings.latDeg) > 90.0 ||
-        !std::isfinite(settings.lonDeg) || std::abs(settings.lonDeg) > 180.0 ||
-        !std::isfinite(settings.ellipsoidalHeightM) || std::abs(settings.ellipsoidalHeightM) > 20000.0 ||
-        !std::isfinite(settings.accuracyM) || settings.accuracyM < 0.0 || settings.accuracyM > 1000.0) {
+    if (std::isfinite(settings.latDeg) == false || std::abs(settings.latDeg) > 90.0 ||
+        std::isfinite(settings.lonDeg) == false || std::abs(settings.lonDeg) > 180.0 ||
+        std::isfinite(settings.ellipsoidalHeightM) == false || std::abs(settings.ellipsoidalHeightM) > 20000.0 ||
+        std::isfinite(settings.accuracyM) == false || settings.accuracyM < 0.0 || settings.accuracyM > 1000.0) {
         return {};
     }
     const bool rtcm = settings.corrections == RtkCorrections::Rtcm3;
     const bool native = settings.corrections == RtkCorrections::NovatelNative;
     const std::string& port = settings.port;
     static const std::regex kPort("(COM|USB)[1-4]");
-    if (protocol != GnssProtocol::Ubx && (rtcm || native) && !std::regex_match(port, kPort)) {
+    if (protocol != GnssProtocol::Ubx && (rtcm || native) && std::regex_match(port, kPort) == false) {
         return {};
     }
 
@@ -967,7 +967,7 @@ std::vector<std::vector<std::uint8_t>> baseStationCommands(GnssProtocol protocol
         }
         case GnssProtocol::NovatelBinary: {
             // FIX POSITION takes the height above the receiver's own geoid setting.
-            if (!settings.undulationM || !std::isfinite(*settings.undulationM)) {
+            if (settings.undulationM.has_value() == false || std::isfinite(*settings.undulationM) == false) {
                 return {};
             }
             std::ostringstream fix;
@@ -1027,7 +1027,7 @@ std::optional<int> chooseSbfStream(const std::string& reply, const std::string& 
         if ((*it)[2] == port && messages == kOurs) {
             return stream;
         }
-        if (!unused && (*it)[2] == "none" && (*it)[3] == "none") {
+        if (unused.has_value() == false && (*it)[2] == "none" && (*it)[3] == "none") {
             unused = stream;
         }
     }
@@ -1171,7 +1171,7 @@ std::vector<std::vector<std::uint8_t>> novatelPosAveStop(bool keepStatic) {
     std::vector<std::vector<std::uint8_t>> cmds;
     cmds.push_back(asciiCommand("UNLOG AVEPOSA\r\n"));
     cmds.push_back(asciiCommand("POSAVE OFF\r\n"));
-    if (!keepStatic) {
+    if (keepStatic == false) {
         cmds.push_back(asciiCommand("FIX NONE\r\n"));
     }
     return cmds;

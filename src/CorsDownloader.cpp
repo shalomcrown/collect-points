@@ -229,14 +229,14 @@ QList<CorsStation> CorsDownloader::parseIgsNetworkCsv(const QByteArray& csvData,
         bool okLat = false, okLon = false;
         const double lat = cols[colLat].trimmed().toDouble(&okLat);
         const double lon = cols[colLon].trimmed().toDouble(&okLon);
-        if (!okLat || !okLon || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+        if (okLat == false || okLon == false || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
             continue;
         }
 
         seen.insert(id4);
         CorsStation st;
         st.id = id4;
-        st.name = (colCity >= 0 && !cols[colCity].trimmed().isEmpty()) ? cols[colCity].trimmed() : id4.toUpper();
+        st.name = (colCity >= 0 && cols[colCity].trimmed().isEmpty() == false) ? cols[colCity].trimmed() : id4.toUpper();
         st.country = (colCountry >= 0) ? cols[colCountry].trimmed() : QString();
         st.providerId = providerId;
         st.lat = lat;
@@ -270,7 +270,7 @@ QList<QUrl> CorsDownloader::buildObsUrls(const QString& providerId,
                                          const QDateTime& utcEnd) {
     QList<QUrl> urls;
     const QString st = stationId.trimmed().toLower();
-    if (st.size() < 4 || !utcStart.isValid() || !utcEnd.isValid()) {
+    if (st.size() < 4 || utcStart.isValid() == false || utcEnd.isValid() == false) {
         return urls;
     }
 
@@ -284,7 +284,7 @@ QList<QUrl> CorsDownloader::buildObsUrls(const QString& providerId,
     // Other providers return no URLs here; start() reports why.
     const bool isNoaa = providerId == QStringLiteral("noaa");
     const bool isBkg = providerId == QStringLiteral("bkg");
-    if (!isNoaa && !isBkg) {
+    if (isNoaa == false && isBkg == false) {
         return urls;
     }
 
@@ -300,7 +300,7 @@ QList<QUrl> CorsDownloader::buildObsUrls(const QString& providerId,
         const QString urlStr = (isNoaa ? QStringLiteral("https://noaa-cors-pds.s3.amazonaws.com/rinex/")
                                        : QStringLiteral("https://igs.bkg.bund.de/root_ftp/IGS/obs/")) +
                                yearDir + (isNoaa ? st4 + QLatin1Char('/') : QString()) + fileName;
-        if (!seen.contains(urlStr)) {
+        if (seen.contains(urlStr) == false) {
             seen.insert(urlStr);
             urls.append(QUrl(urlStr));
         }
@@ -313,7 +313,7 @@ QList<QUrl> CorsDownloader::buildNavUrls(const QString& providerId,
                                          const QDateTime& utcStart,
                                          const QDateTime& utcEnd) {
     QList<QUrl> urls;
-    if (!utcStart.isValid() || !utcEnd.isValid()) {
+    if (utcStart.isValid() == false || utcEnd.isValid() == false) {
         return urls;
     }
 
@@ -331,7 +331,7 @@ QList<QUrl> CorsDownloader::buildNavUrls(const QString& providerId,
                                QString::number(year) + QLatin1Char('/') + ddd + QLatin1Char('/') +
                                QStringLiteral("BRDC00IGS_R_") + QString::number(year) + ddd +
                                QStringLiteral("0000_01D_MN.rnx.gz");
-        if (!seen.contains(urlStr)) {
+        if (seen.contains(urlStr) == false) {
             seen.insert(urlStr);
             urls.append(QUrl(urlStr));
         }
@@ -344,7 +344,7 @@ QByteArray CorsDownloader::gunzip(const QByteArray& compressed) {
     if (compressed.isEmpty()) {
         return {};
     }
-    if (!isGzipData(compressed)) {
+    if (isGzipData(compressed) == false) {
         return compressed;
     }
 
@@ -444,7 +444,7 @@ void CorsDownloader::fetchNext() {
     }
 
     if (m_queue.isEmpty()) {
-        m_result.ok = !m_result.obsFiles.isEmpty();
+        m_result.ok = m_result.obsFiles.isEmpty() == false;
         if (m_result.ok) {
             m_result.error.clear();
         } else {
@@ -480,7 +480,7 @@ void CorsDownloader::fetchNext() {
         QString fileName = item.url.fileName();
         if (fileName.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) {
             const QByteArray unpacked = gunzip(data);
-            if (!unpacked.isEmpty()) {
+            if (unpacked.isEmpty() == false) {
                 data = unpacked;
                 fileName.chop(3);
             }
@@ -488,7 +488,7 @@ void CorsDownloader::fetchNext() {
 
         const QString outPath = QDir(m_outputDir).filePath(fileName);
         QFile file(outPath);
-        if (!file.open(QIODevice::WriteOnly)) {
+        if (file.open(QIODevice::WriteOnly) == false) {
             m_failures.append(QStringLiteral("Could not write %1").arg(outPath));
             fetchNext();
             return;

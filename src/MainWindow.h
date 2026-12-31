@@ -59,6 +59,7 @@ private:
     void onCollectionCompleted(const PointRecord& record, GnssProtocol ppkProtocol);
     void onCollectionCancelled();
     void onCollectionAborted(const QString& reason);
+    void onCollectionSpoofingPaused(const QString& reason);
     void openSavedPoints();
     void openPpkProcessDialog();
     void openProjectDialog();

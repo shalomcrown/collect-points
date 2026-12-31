@@ -65,6 +65,8 @@ private:
     QLineEdit* m_durationEdit = nullptr;
     QDoubleSpinBox* m_minDevSpin = nullptr;
     QLineEdit* m_windowEdit = nullptr;
+    QCheckBox* m_autoContinueSpoofingCheck = nullptr;
+    QLineEdit* m_spoofingMarginEdit = nullptr;
     QCheckBox* m_keepStaticCheck = nullptr;
     QLabel* m_bgHintLabel = nullptr;
     QPushButton* m_startBgButton = nullptr;

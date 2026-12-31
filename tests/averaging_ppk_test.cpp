@@ -358,11 +358,31 @@ TEST(GnssRfStatusTest, DetectsUbxSpoofingAndJamming) {
 }
 
 //================================================================================
-TEST(PointCollectionJobTest, AbortsLocalAveragingOnStationaryJumpSpoofing) {
+TEST(LocalPointAveragerTest, RemovesRecentSamplesWithinSpoofingMargin) {
+    LocalPointAverager avg;
+    // 10 samples at 0..900 s (100 s apart).
+    for (int i = 0; i < 10; ++i) {
+        const double lat = (i >= 7) ? 32.0900 : 32.0853;  // last 300 s drifted
+        avg.addFix(lat, 34.7818, 25.0, static_cast<double>(i * 100));
+    }
+    EXPECT_EQ(avg.sampleCount(), 10);
+
+    // Removing the last 300 s drops t=600, 700, 800, 900 (cutoff = 900 - 300 = 600).
+    const int removed = avg.removeRecentSamples(300.0);
+    EXPECT_EQ(removed, 4);
+    EXPECT_EQ(avg.sampleCount(), 6);
+    EXPECT_DOUBLE_EQ(avg.lastElapsedSeconds(), 500.0);
+    EXPECT_NEAR(avg.meanGeodetic().lat, 32.0853, 1e-6);
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, AutoContinuePausesTrimsAndResumesAfterSpoofing) {
     CollectionOptions opts;
-    opts.pointName = QStringLiteral("PT-SPOOF");
+    opts.pointName = QStringLiteral("PT-SPOOF-AUTO");
     opts.averaging = AveragingMode::Local;
     opts.durationSeconds = 120;
+    opts.autoContinueAfterSpoofing = true;
+    opts.spoofingMarginSeconds = 1;  // short margin for unit test
     opts.mapLat = 32.0853;
     opts.mapLon = 34.7818;
 
@@ -376,19 +396,83 @@ TEST(PointCollectionJobTest, AbortsLocalAveragingOnStationaryJumpSpoofing) {
     QString error;
     ASSERT_TRUE(job.start(&error)) << error.toStdString();
 
-    QString abortReason;
-    QObject::connect(&job, &PointCollectionJob::aborted, [&](const QString& reason) { abortReason = reason; });
+    for (int i = 0; i < 6; ++i) {
+        job.onPositionUpdate(32.0853, 34.7818, 25.0, gps);
+    }
+    EXPECT_TRUE(job.isActive());
+    EXPECT_FALSE(job.isSpoofingPaused());
+    EXPECT_EQ(job.localSampleCount(), 6);
+
+    // Sudden ~1.1 km jump pauses instead of aborting, and trims samples within the margin.
+    job.onPositionUpdate(32.0953, 34.7818, 25.0, gps);
+    EXPECT_TRUE(job.isActive());
+    EXPECT_TRUE(job.isSpoofingPaused());
+    EXPECT_EQ(job.localSampleCount(), 0);
+
+    // Fixes arriving while paused are ignored.
+    job.onPositionUpdate(32.0853, 34.7818, 25.0, gps);
+    EXPECT_EQ(job.localSampleCount(), 0);
+
+    // Wait past the 1 s cooldown so the 1 Hz tick timer auto-resumes.
+    QEventLoop loop;
+    QTimer::singleShot(2200, &loop, &QEventLoop::quit);
+    loop.exec();
+    EXPECT_FALSE(job.isSpoofingPaused());
+
+    // Fixes are accepted again after resuming.
+    job.onPositionUpdate(32.0853, 34.7818, 25.0, gps);
+    EXPECT_EQ(job.localSampleCount(), 1);
+    job.cancel();
+}
+
+//================================================================================
+TEST(PointCollectionJobTest, ManualSpoofingModePausesAndAllowsKeepingData) {
+    CollectionOptions opts;
+    opts.pointName = QStringLiteral("PT-SPOOF-MANUAL");
+    opts.averaging = AveragingMode::Local;
+    opts.durationSeconds = 120;
+    opts.autoContinueAfterSpoofing = false;
+    opts.spoofingMarginSeconds = 0;
+    opts.mapLat = 32.0853;
+    opts.mapLon = 34.7818;
+
+    GpsSnapshot gps;
+    gps.valid = true;
+    gps.lat = 32.0853;
+    gps.lon = 34.7818;
+    gps.altMsl = 25.0;
+
+    PointCollectionJob job(opts, nullptr, gps);
+    QString error;
+    ASSERT_TRUE(job.start(&error)) << error.toStdString();
+
+    QString pausedReason;
+    QObject::connect(&job, &PointCollectionJob::spoofingPaused, [&](const QString& reason) { pausedReason = reason; });
+    PointRecord saved;
+    bool completed = false;
+    QObject::connect(&job, &PointCollectionJob::completed, [&](const PointRecord& record, GnssProtocol) {
+        saved = record;
+        completed = true;
+    });
 
     for (int i = 0; i < 6; ++i) {
         job.onPositionUpdate(32.0853, 34.7818, 25.0, gps);
     }
-    EXPECT_TRUE(abortReason.isEmpty());
-    EXPECT_TRUE(job.isActive());
+    EXPECT_TRUE(pausedReason.isEmpty());
 
-    // Sudden ~1.1 km jump during stationary averaging triggers spoofing abort.
+    // Sudden ~1.1 km jump pauses and asks the user instead of discarding.
     job.onPositionUpdate(32.0953, 34.7818, 25.0, gps);
-    EXPECT_FALSE(abortReason.isEmpty());
+    EXPECT_FALSE(pausedReason.isEmpty());
+    EXPECT_TRUE(job.isActive());
+    EXPECT_TRUE(job.isSpoofingPaused());
+    EXPECT_EQ(job.localSampleCount(), 6);
+
+    // User chooses to keep the collected data.
+    job.keepAndFinish(false);
+    EXPECT_TRUE(completed);
     EXPECT_FALSE(job.isActive());
+    EXPECT_NEAR(saved.lat, 32.0853, 1e-6);
+    EXPECT_EQ(saved.collectSamples, 6);
 }
 
 namespace {

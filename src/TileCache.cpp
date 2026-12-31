@@ -41,7 +41,7 @@ const QPixmap* TileCache::cachedTile(const TileSource& source, int z, int x, int
     const QString path = diskPath(source.id, z, x, y);
     if (QFileInfo::exists(path)) {
         auto* pixmap = new QPixmap();
-        if (pixmap->load(path) && !pixmap->isNull()) {
+        if (pixmap->load(path) && pixmap->isNull() == false) {
             m_memoryCache.insert(key, pixmap);
             return m_memoryCache.object(key);
         }
@@ -64,7 +64,7 @@ const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, in
     const QString path = diskPath(source.id, z, x, y);
 
     const QUrl url = source.tileUrl(z, x, y);
-    if (!url.isValid()) {
+    if (url.isValid() == false) {
         return nullptr;
     }
 
@@ -90,7 +90,7 @@ const QPixmap* TileCache::requestTile(const TileSource& source, int z, int x, in
         }
         const QByteArray bytes = reply->readAll();
         auto* pixmap = new QPixmap();
-        if (!pixmap->loadFromData(bytes) || pixmap->isNull()) {
+        if (pixmap->loadFromData(bytes) == false || pixmap->isNull()) {
             qWarning() << "Tile decode failed" << reply->url().toString();
             delete pixmap;
             return;

@@ -142,7 +142,7 @@ QList<QPair<QString, QVariant>> columnValues(const PointRecord& record) {
 QString csvEscape(const QString& field) {
     const bool needsQuotes = field.contains(QLatin1Char(',')) || field.contains(QLatin1Char('"')) ||
                              field.contains(QLatin1Char('\n')) || field.contains(QLatin1Char('\r'));
-    if (!needsQuotes) {
+    if (needsQuotes == false) {
         return field;
     }
     QString escaped = field;
@@ -183,7 +183,7 @@ bool PointDatabase::open(const QString& path, QString* error) {
 
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
     db.setDatabaseName(path);
-    if (!db.open()) {
+    if (db.open() == false) {
         if (error) {
             *error = db.lastError().text();
         }
@@ -234,7 +234,7 @@ bool PointDatabase::open(const QString& path, QString* error) {
             " sync_id TEXT NOT NULL DEFAULT '',"
             " sync_uid TEXT NOT NULL DEFAULT '',"
             " sync_dirty INTEGER NOT NULL DEFAULT 1)"));
-    if (!created) {
+    if (created == false) {
         if (error) {
             *error = query.lastError().text();
         }
@@ -275,8 +275,8 @@ bool PointDatabase::open(const QString& path, QString* error) {
             {QStringLiteral("sync_dirty"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
     };
     for (const auto& [colName, colDef] : migrations) {
-        if (!existingCols.contains(colName)) {
-            if (!query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN %1 %2").arg(colName, colDef))) {
+        if (existingCols.contains(colName) == false) {
+            if (query.exec(QStringLiteral("ALTER TABLE points ADD COLUMN %1 %2").arg(colName, colDef)) == false) {
                 if (error) {
                     *error = query.lastError().text();
                 }
@@ -293,7 +293,7 @@ bool PointDatabase::open(const QString& path, QString* error) {
             QStringLiteral("CREATE INDEX IF NOT EXISTS points_sync_id ON points (sync_id)"),
     };
     for (const QString& statement : syncSetup) {
-        if (!query.exec(statement)) {
+        if (query.exec(statement) == false) {
             if (error) {
                 *error = query.lastError().text();
             }
@@ -328,7 +328,7 @@ std::optional<qint64> PointDatabase::insert(const PointRecord& record, QString* 
         query.addBindValue(value);
     }
 
-    if (!query.exec()) {
+    if (query.exec() == false) {
         if (error) {
             *error = query.lastError().text();
         }
@@ -342,14 +342,14 @@ QList<PointRecord> PointDatabase::list(const QString& projectFilter) const {
     QList<PointRecord> records;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     if (projectFilter.isEmpty()) {
-        if (!query.exec(QStringLiteral("SELECT %1 FROM points ORDER BY timestamp_utc DESC, id DESC").arg(kColumns))) {
+        if (query.exec(QStringLiteral("SELECT %1 FROM points ORDER BY timestamp_utc DESC, id DESC").arg(kColumns)) == false) {
             return records;
         }
     } else {
         query.prepare(QStringLiteral(
                 "SELECT %1 FROM points WHERE project = ? ORDER BY timestamp_utc DESC, id DESC").arg(kColumns));
         query.addBindValue(projectFilter);
-        if (!query.exec()) {
+        if (query.exec() == false) {
             return records;
         }
     }
@@ -363,13 +363,13 @@ QList<PointRecord> PointDatabase::list(const QString& projectFilter) const {
 int PointDatabase::count(const QString& projectFilter) const {
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     if (projectFilter.isEmpty()) {
-        if (!query.exec(QStringLiteral("SELECT COUNT(*) FROM points")) || !query.next()) {
+        if (query.exec(QStringLiteral("SELECT COUNT(*) FROM points")) == false || query.next() == false) {
             return 0;
         }
     } else {
         query.prepare(QStringLiteral("SELECT COUNT(*) FROM points WHERE project = ?"));
         query.addBindValue(projectFilter);
-        if (!query.exec() || !query.next()) {
+        if (query.exec() == false || query.next() == false) {
             return 0;
         }
     }
@@ -380,8 +380,8 @@ int PointDatabase::count(const QString& projectFilter) const {
 QStringList PointDatabase::projects() const {
     QStringList names;
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
-    if (!query.exec(QStringLiteral(
-                "SELECT DISTINCT project FROM points WHERE project <> '' ORDER BY project ASC"))) {
+    if (query.exec(QStringLiteral(
+                "SELECT DISTINCT project FROM points WHERE project <> '' ORDER BY project ASC")) == false) {
         return names;
     }
     while (query.next()) {
@@ -417,7 +417,7 @@ int PointDatabase::removeWhere(const QString& condition, const QVariant& value, 
     for (const QString& statement : statements) {
         query.prepare(statement);
         query.addBindValue(value);
-        if (!query.exec()) {
+        if (query.exec() == false) {
             if (error) {
                 *error = query.lastError().text();
             }
@@ -426,7 +426,7 @@ int PointDatabase::removeWhere(const QString& condition, const QVariant& value, 
         }
     }
     const int removed = query.numRowsAffected();
-    if (!db.commit()) {
+    if (db.commit() == false) {
         if (error) {
             *error = db.lastError().text();
         }
@@ -459,7 +459,7 @@ bool PointDatabase::updatePpkResult(const PointRecord& record, QString* error) {
     query.addBindValue(variantOf(record.ppkBaselineKm));
     query.addBindValue(record.ppkBaseName.isEmpty() ? QStringLiteral("") : record.ppkBaseName);
     query.addBindValue(record.id);
-    if (!query.exec()) {
+    if (query.exec() == false) {
         if (error) {
             *error = query.lastError().text();
         }
@@ -533,7 +533,7 @@ bool PointDatabase::applyRemotePoint(const QString& uid, const QString& syncId, 
     QSqlQuery query(QSqlDatabase::database(m_connectionName, false));
     query.prepare(QStringLiteral("SELECT id, sync_dirty FROM points WHERE sync_id = ?"));
     query.addBindValue(syncId);
-    if (!query.exec()) {
+    if (query.exec() == false) {
         return false;
     }
     qint64 id = -1;
@@ -544,7 +544,7 @@ bool PointDatabase::applyRemotePoint(const QString& uid, const QString& syncId, 
         id = query.value(0).toLongLong();
     } else {
         const std::optional<qint64> inserted = insert(record);
-        if (!inserted) {
+        if (inserted.has_value() == false) {
             return false;
         }
         id = *inserted;

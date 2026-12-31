@@ -70,9 +70,9 @@ void LocalGpsService::requestPermission(bool precise) {
 //================================================================================
 void LocalGpsService::startSource() {
 #ifdef POINT_COLLECTOR_HAS_POSITIONING
-    if (!m_source) {
+    if (m_source == nullptr) {
         m_source = QGeoPositionInfoSource::createDefaultSource(this);
-        if (!m_source) {
+        if (m_source == nullptr) {
             emit statusChanged(QStringLiteral("No local GPS source available"));
             return;
         }
@@ -126,11 +126,11 @@ double LocalGpsService::lastHorizontalAccuracy() const {
 #ifdef POINT_COLLECTOR_HAS_POSITIONING
 //================================================================================
 void LocalGpsService::handlePositionUpdate(const QGeoPositionInfo& info) {
-    if (!info.isValid()) {
+    if (info.isValid() == false) {
         return;
     }
     const QGeoCoordinate coord = info.coordinate();
-    if (!coord.isValid()) {
+    if (coord.isValid() == false) {
         return;
     }
     m_lastPosition.lat = coord.latitude();

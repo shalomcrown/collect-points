@@ -105,7 +105,7 @@ AccountDialog::AccountDialog(FirebaseAuth& auth, PointSync& sync, QWidget* paren
 
 //================================================================================
 void AccountDialog::setBusy(bool busy) {
-    m_signInPanel->setEnabled(!busy);
+    m_signInPanel->setEnabled(busy == false);
     if (busy) {
         m_messageLabel->setText(tr("Contacting Firebase…"));
     }
@@ -116,10 +116,10 @@ void AccountDialog::updateState() {
     const bool available = m_auth.config().isValid();
     const bool signedIn = m_auth.isSignedIn();
     m_passwordEdit->clear();
-    m_signInPanel->setVisible(available && !signedIn);
+    m_signInPanel->setVisible(available && signedIn == false);
     m_accountPanel->setVisible(signedIn);
     m_messageLabel->setText(m_sync.status());
-    if (!available) {
+    if (available == false) {
         m_infoLabel->setText(tr("This build has no Firebase settings, so sign-in and sync are turned off."));
     } else if (signedIn) {
         m_infoLabel->setText(tr("Signed in as %1.\n\nPoints sync between your devices. Raw PPK files stay on the "

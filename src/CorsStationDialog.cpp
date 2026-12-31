@@ -122,7 +122,7 @@ CorsStationDialog::CorsStationDialog(const QString& providerId,
             [this](const QList<CorsStation>& stations, const QString& err) {
                 m_refreshButton->setEnabled(true);
                 setStations(stations);
-                if (!err.isEmpty()) {
+                if (err.isEmpty() == false) {
                     m_statusLabel->setText(err);
                 } else {
                     m_statusLabel->setText(tr("Loaded %1 station(s). Click a station on the map or table.")
@@ -183,7 +183,7 @@ void CorsStationDialog::rebuildTableAndMap() {
     int selectedRow = -1;
     for (int row = 0; row < m_filteredStations.size(); ++row) {
         const CorsStation& s = m_filteredStations[row];
-        const bool isSel = (!m_selectedId.isEmpty() && s.id == m_selectedId);
+        const bool isSel = (m_selectedId.isEmpty() == false && s.id == m_selectedId);
         if (isSel) {
             selectedRow = row;
         }
@@ -221,7 +221,7 @@ void CorsStationDialog::rebuildTableAndMap() {
 //================================================================================
 void CorsStationDialog::selectStationById(const QString& id, bool panMap) {
     m_selectedId = id.toLower();
-    m_selectButton->setEnabled(!m_selectedId.isEmpty());
+    m_selectButton->setEnabled(m_selectedId.isEmpty() == false);
     rebuildTableAndMap();
 
     if (panMap) {
